@@ -53,7 +53,7 @@ export default function DisputesQueuePage() {
             Bandeja de Disputas
           </h1>
           <p className="text-xs text-slate-500 mt-1">
-            Panel de supervisión y mediación de órdenes en conflicto con retención de fondos Escrow.
+            Panel de supervisión y mediación de pedidos en desacuerdo con pagos en mediación.
           </p>
         </div>
 

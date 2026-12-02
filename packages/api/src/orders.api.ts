@@ -9,8 +9,8 @@ export async function createOrder(
   supabase: SupabaseClient<Database>,
   payload: CreateOrderPayload
 ) {
-  // 1. Insertar orden en tabla orders (nace sin precio; lo define el freelancer al activar pago)
-  const { data: order, error: orderError } = await supabase
+  // eslint-disable-next-line @typescript-eslint/no-explicit-any
+  const { data: order, error: orderError } = await (supabase as any)
     .from("orders")
     .insert({
       client_id: payload.clientId,
@@ -20,6 +20,8 @@ export async function createOrder(
       title: payload.title,
       description: payload.description,
       delivery_days: payload.deliveryDays,
+      currency: payload.currency || "BOB",
+      revisions_included: payload.revisionsIncluded ?? 2,
       status: "pendiente_acuerdo",
     })
     .select()
@@ -86,7 +88,8 @@ export async function getOrderById(
   supabase: SupabaseClient<Database>,
   orderId: string
 ) {
-  return supabase
+  // eslint-disable-next-line @typescript-eslint/no-explicit-any
+  return (supabase as any)
     .from("orders")
     .select(`
       *,
@@ -100,6 +103,8 @@ export async function getOrderById(
       ),
       package:service_packages!orders_package_id_fkey(id, tier, title, revisions),
       requirements:order_requirements(*),
+      milestones:order_milestones(*),
+      deliveries:order_deliveries(*),
       status_history:order_status_history(
         *,
         changer:profiles!order_status_history_changed_by_fkey(id, full_name, avatar_url)
@@ -107,17 +112,78 @@ export async function getOrderById(
     `)
     .eq("id", orderId)
     .order("created_at", { referencedTable: "order_status_history", ascending: true })
+    .order("position", { referencedTable: "order_milestones", ascending: true })
+    .order("created_at", { referencedTable: "order_deliveries", ascending: false })
     .single();
 }
 
 export async function activateOrderPayment(
   supabase: SupabaseClient<Database>,
   orderId: string,
-  freelancerPrice: number
+  freelancerPrice: number,
+  currency: "BOB" | "USD" = "BOB"
 ) {
-  return supabase.rpc("activate_order_payment", {
+  // eslint-disable-next-line @typescript-eslint/no-explicit-any
+  return (supabase as any).rpc("activate_order_payment", {
     p_order_id: orderId,
     p_freelancer_price: freelancerPrice,
+    p_currency: currency,
+  });
+}
+
+export async function submitOrderDelivery(
+  supabase: SupabaseClient<Database>,
+  payload: {
+    orderId: string;
+    notes: string;
+    attachments?: Array<{ name: string; url: string; size?: number; type?: string }>;
+    externalLinks?: string[];
+    milestoneId?: string | null;
+  }
+) {
+  // eslint-disable-next-line @typescript-eslint/no-explicit-any
+  return (supabase as any).rpc("submit_order_delivery", {
+    p_order_id: payload.orderId,
+    p_notes: payload.notes,
+    p_attachments: payload.attachments || [],
+    p_external_links: payload.externalLinks || [],
+    p_milestone_id: payload.milestoneId || null,
+  });
+}
+
+export async function requestOrderRevision(
+  supabase: SupabaseClient<Database>,
+  orderId: string,
+  feedback: string,
+  milestoneId?: string | null
+) {
+  // eslint-disable-next-line @typescript-eslint/no-explicit-any
+  return (supabase as any).rpc("request_order_revision", {
+    p_order_id: orderId,
+    p_feedback: feedback,
+    p_milestone_id: milestoneId || null,
+  });
+}
+
+export async function requestOrConfirmMutualCancel(
+  supabase: SupabaseClient<Database>,
+  orderId: string,
+  reason?: string
+) {
+  // eslint-disable-next-line @typescript-eslint/no-explicit-any
+  return (supabase as any).rpc("request_or_confirm_mutual_cancel", {
+    p_order_id: orderId,
+    p_reason: reason || null,
+  });
+}
+
+export async function acceptChatProposal(
+  supabase: SupabaseClient<Database>,
+  proposalId: string
+) {
+  // eslint-disable-next-line @typescript-eslint/no-explicit-any
+  return (supabase as any).rpc("accept_chat_proposal", {
+    p_proposal_id: proposalId,
   });
 }
 

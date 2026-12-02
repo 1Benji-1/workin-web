@@ -32,11 +32,14 @@ export async function openOrderDispute(
   supabase: SupabaseClient<Database>,
   payload: OpenDisputePayload
 ) {
-  const { data, error } = await supabase.rpc("open_order_dispute", {
+  // eslint-disable-next-line @typescript-eslint/no-explicit-any
+  const { data, error } = await (supabase as any).rpc("open_order_dispute", {
     p_order_id: payload.orderId,
     p_reason: payload.reason,
     p_description: payload.description,
-    p_initial_message: payload.initialMessage || undefined,
+    p_initial_message: payload.initialMessage || null,
+    p_evidence_attachments: payload.evidenceAttachments || [],
+    p_milestone_id: payload.milestoneId || null,
   });
 
   return {
@@ -46,21 +49,24 @@ export async function openOrderDispute(
 }
 
 /**
- * Emite el veredicto oficial de mediación para resolver una disputa (Soporte / Admin).
- * Invoca el procedimiento atómico `resolve_order_dispute`.
+ * Emite el veredicto oficial de mediación para resolver una disputa (Solo Soporte / Admin).
+ * Invoca el procedimiento atómico `resolve_order_dispute` con doble regla financiera.
  */
 export async function resolveOrderDispute(
   supabase: SupabaseClient<Database>,
   disputeId: string,
   decision: "no_liberar" | "liberar_completo" | "liberar_parcial",
   freelancerPercentage: number,
-  notes: string
+  notes: string,
+  refundDestination: "wallet" | "external" = "wallet"
 ) {
-  const { data, error } = await supabase.rpc("resolve_order_dispute", {
+  // eslint-disable-next-line @typescript-eslint/no-explicit-any
+  const { data, error } = await (supabase as any).rpc("resolve_order_dispute", {
     p_dispute_id: disputeId,
     p_decision: decision,
     p_freelancer_percentage: freelancerPercentage,
     p_resolution_notes: notes,
+    p_refund_destination: refundDestination,
   });
 
   return {

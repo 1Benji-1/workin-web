@@ -10,4 +10,8 @@ export * from "./reviews.api";
 export * from "./messaging.api";
 export * from "./notifications.api";
 export * from "./admin.api";
-
+export * from "./kyc.api";
+export * from "./projects.api";
+export * from "./wallet.api";
+export * from "./settings.api";
+export * from "./favorites.api";

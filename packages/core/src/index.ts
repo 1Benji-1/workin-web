@@ -1,13 +1,198 @@
-// Lógica de negocio pura (sin UI, sin llamadas directas a Supabase).
-// Ej: reglas de escrow, cálculo de comisiones, validaciones de estado de orden.
+// Lógica de negocio pura de WorkIn v3 (sin UI, sin llamadas directas a Supabase).
+// Reglas financieras 5%+5%, multimoneda BOB/USD, Escrow, Hitos, Disputas, Anti-Evasión, KYC y RBAC.
 
-export const DEFAULT_PLATFORM_FEE_PERCENT = 12; // 12%
-export const DEFAULT_PLATFORM_FEE_RATE = 0.12; // 0.12
-export const MIN_FREELANCER_PRICE = 20; // Bs 20 mínimo
+import type {
+  CurrencyCode,
+  AppLocale,
+  DisputeRefundDestination,
+  KycStatus,
+  ReviewerRole,
+  OpenProjectStatus,
+  WithdrawalStatus,
+  WithdrawalMethod,
+} from "@freelance/types";
 
-export function calculatePlatformFee(amount: number, feePercentage = DEFAULT_PLATFORM_FEE_RATE): number {
-  return Number((amount * feePercentage).toFixed(2));
+// ============================================================
+// Constantes Financieras y Operativas (WorkIn v3)
+// ============================================================
+
+export const CLIENT_PROTECTION_FEE_RATE = 0.05; // 5% Protección Escrow asumida por el cliente
+export const CLIENT_PROTECTION_FEE_PERCENT = 5;
+export const FREELANCER_SERVICE_FEE_RATE = 0.05; // 5% Comisión de servicio asumida por el freelancer
+export const FREELANCER_SERVICE_FEE_PERCENT = 5;
+export const TOTAL_PLATFORM_FEE_RATE = 0.1; // 10% ingreso total plataforma
+export const TOTAL_PLATFORM_FEE_PERCENT = 10;
+
+// Alias de compatibilidad hacia atrás
+export const DEFAULT_PLATFORM_FEE_PERCENT = TOTAL_PLATFORM_FEE_PERCENT;
+export const DEFAULT_PLATFORM_FEE_RATE = TOTAL_PLATFORM_FEE_RATE;
+export const MIN_ORDER_SUBTOTAL_BOB = 20;
+export const MIN_ORDER_SUBTOTAL_USD = 5;
+export const MIN_FREELANCER_PRICE = MIN_ORDER_SUBTOTAL_BOB;
+export const DEFAULT_USD_TO_BOB_RATE = 6.96;
+export const DEFAULT_AUTO_APPROVE_DAYS = 5;
+export const DEFAULT_REVIEW_REVEAL_DAYS = 7;
+
+export function roundMoney(value: number): number {
+  return Number((Number(value) || 0).toFixed(2));
 }
+
+export function getMinOrderSubtotal(currency: CurrencyCode = "BOB"): number {
+  return currency === "USD" ? MIN_ORDER_SUBTOTAL_USD : MIN_ORDER_SUBTOTAL_BOB;
+}
+
+// ============================================================
+// Cálculo Financiero v3: Comisión Dividida 5% Cliente + 5% Freelancer
+// ============================================================
+
+export interface SplitFeeBreakdown {
+  subtotal: number;
+  clientFee: number;
+  freelancerFee: number;
+  totalPlatformFee: number;
+  clientTotal: number;
+  freelancerNet: number;
+  clientFeePercent: number;
+  freelancerFeePercent: number;
+  totalFeePercent: number;
+}
+
+export function calculateSplitFees(
+  subtotal: number,
+  clientFeeRate = CLIENT_PROTECTION_FEE_RATE,
+  freelancerFeeRate = FREELANCER_SERVICE_FEE_RATE
+): SplitFeeBreakdown {
+  const safeSubtotal = Math.max(0, roundMoney(subtotal));
+  const clientFee = roundMoney(safeSubtotal * clientFeeRate);
+  const freelancerFee = roundMoney(safeSubtotal * freelancerFeeRate);
+  const totalPlatformFee = roundMoney(clientFee + freelancerFee);
+  const clientTotal = roundMoney(safeSubtotal + clientFee);
+  const freelancerNet = roundMoney(safeSubtotal - freelancerFee);
+
+  return {
+    subtotal: safeSubtotal,
+    clientFee,
+    freelancerFee,
+    totalPlatformFee,
+    clientTotal,
+    freelancerNet,
+    clientFeePercent: roundMoney(clientFeeRate * 100),
+    freelancerFeePercent: roundMoney(freelancerFeeRate * 100),
+    totalFeePercent: roundMoney((clientFeeRate + freelancerFeeRate) * 100),
+  };
+}
+
+/**
+ * Calculadora inversa: dado lo que el freelancer quiere recibir neto,
+ * devuelve qué precio (subtotal) debe publicar o cotizar.
+ */
+export function calculateTargetSubtotalForNet(
+  desiredNet: number,
+  freelancerFeeRate = FREELANCER_SERVICE_FEE_RATE
+): number {
+  const safeNet = Math.max(0, Number(desiredNet) || 0);
+  if (freelancerFeeRate >= 1) return 0;
+  return roundMoney(safeNet / (1 - freelancerFeeRate));
+}
+
+export function calculatePlatformFee(
+  amount: number,
+  feePercentage = TOTAL_PLATFORM_FEE_RATE
+): number {
+  return roundMoney(amount * feePercentage);
+}
+
+export interface EscrowBreakdown {
+  total: number;
+  platformFee: number;
+  netAmount: number;
+  feePercentage: number;
+}
+
+export function calculateEscrowBreakdown(
+  amount: number,
+  feePercentage = FREELANCER_SERVICE_FEE_RATE
+): EscrowBreakdown {
+  const numericAmount = roundMoney(amount);
+  const platformFee = roundMoney(numericAmount * feePercentage);
+  const netAmount = roundMoney(numericAmount - platformFee);
+  return {
+    total: numericAmount,
+    platformFee,
+    netAmount,
+    feePercentage: roundMoney(feePercentage * 100),
+  };
+}
+
+export interface ClientTotalCalculation {
+  freelancerPrice: number;
+  freelancerNet: number;
+  freelancerFee: number;
+  commission: number;
+  total: number;
+  feePercentage: number;
+}
+
+export function calculateClientTotal(
+  subtotal: number,
+  clientFeeRate = CLIENT_PROTECTION_FEE_RATE,
+  freelancerFeeRate = FREELANCER_SERVICE_FEE_RATE
+): ClientTotalCalculation {
+  const split = calculateSplitFees(subtotal, clientFeeRate, freelancerFeeRate);
+  return {
+    freelancerPrice: split.subtotal,
+    freelancerNet: split.freelancerNet,
+    freelancerFee: split.freelancerFee,
+    commission: split.clientFee,
+    total: split.clientTotal,
+    feePercentage: split.clientFeePercent,
+  };
+}
+
+// ============================================================
+// Multimoneda (BOB ↔ USD)
+// ============================================================
+
+export function convertCurrency(
+  amount: number,
+  from: CurrencyCode,
+  to: CurrencyCode,
+  usdToBobRate = DEFAULT_USD_TO_BOB_RATE
+): number {
+  const num = Number(amount) || 0;
+  if (from === to) return roundMoney(num);
+  const rate = usdToBobRate > 0 ? usdToBobRate : DEFAULT_USD_TO_BOB_RATE;
+  if (from === "USD" && to === "BOB") {
+    return roundMoney(num * rate);
+  }
+  return roundMoney(num / rate);
+}
+
+export function formatCurrency(
+  amount: number | string | null | undefined,
+  currency: CurrencyCode = "BOB",
+  locale: AppLocale = "es"
+): string {
+  const num = Number(amount) || 0;
+  if (currency === "USD") {
+    return new Intl.NumberFormat(locale === "en" ? "en-US" : "es-US", {
+      style: "currency",
+      currency: "USD",
+      minimumFractionDigits: 2,
+      maximumFractionDigits: 2,
+    }).format(num);
+  }
+  return new Intl.NumberFormat("es-BO", {
+    style: "currency",
+    currency: "BOB",
+    minimumFractionDigits: 2,
+    maximumFractionDigits: 2,
+  }).format(num);
+}
+
+// ============================================================
+// Máquina de Estados de Órdenes, Hitos y Auto-Aprobación
+// ============================================================
 
 export type OrderStatus =
   | "pendiente_acuerdo"
@@ -23,8 +208,8 @@ export const ORDER_STATUS_FLOW: Record<OrderStatus, OrderStatus[]> = {
   pendiente_acuerdo: ["acordado", "esperando_pago", "cerrado"],
   acordado: ["esperando_pago", "cerrado"],
   esperando_pago: ["en_progreso", "cerrado"],
-  en_progreso: ["entregado", "en_disputa"],
-  entregado: ["aprobado", "en_disputa"],
+  en_progreso: ["entregado", "en_disputa", "cerrado"],
+  entregado: ["aprobado", "en_progreso", "en_disputa"],
   aprobado: ["cerrado"],
   en_disputa: ["aprobado", "cerrado"],
   cerrado: [],
@@ -53,50 +238,6 @@ export function canFreelancerDeliver(
   return userId === orderFreelancerId && orderStatus === "en_progreso";
 }
 
-export interface EscrowBreakdown {
-  total: number;
-  platformFee: number;
-  netAmount: number;
-  feePercentage: number;
-}
-
-export function calculateEscrowBreakdown(
-  amount: number,
-  feePercentage = DEFAULT_PLATFORM_FEE_RATE
-): EscrowBreakdown {
-  const numericAmount = Number(amount) || 0;
-  const platformFee = Number((numericAmount * feePercentage).toFixed(2));
-  const netAmount = Number((numericAmount - platformFee).toFixed(2));
-  return {
-    total: numericAmount,
-    platformFee,
-    netAmount,
-    feePercentage: feePercentage * 100,
-  };
-}
-
-export interface ClientTotalCalculation {
-  freelancerPrice: number;
-  commission: number;
-  total: number;
-  feePercentage: number;
-}
-
-export function calculateClientTotal(
-  freelancerPrice: number,
-  feePercentage = DEFAULT_PLATFORM_FEE_RATE
-): ClientTotalCalculation {
-  const numericPrice = Number(freelancerPrice) || 0;
-  const commission = Number((numericPrice * feePercentage).toFixed(2));
-  const total = Number((numericPrice + commission).toFixed(2));
-  return {
-    freelancerPrice: numericPrice,
-    commission,
-    total,
-    feePercentage: feePercentage * 100,
-  };
-}
-
 export function canClientPayEscrow(
   orderStatus: OrderStatus,
   orderClientId: string,
@@ -121,6 +262,58 @@ export function canClientApprove(
   return canClientReleaseEscrow(orderStatus, orderClientId, userId);
 }
 
+export function canClientRequestRevision(
+  orderStatus: OrderStatus,
+  orderClientId: string,
+  userId: string,
+  revisionsUsed: number,
+  revisionsIncluded: number
+): boolean {
+  return (
+    userId === orderClientId &&
+    orderStatus === "entregado" &&
+    revisionsUsed < revisionsIncluded
+  );
+}
+
+export interface AutoApproveCountdown {
+  isExpired: boolean;
+  daysLeft: number;
+  hoursLeft: number;
+  minutesLeft: number;
+  label: string;
+}
+
+export function getAutoApproveCountdown(
+  autoApproveAt: string | null | undefined
+): AutoApproveCountdown | null {
+  if (!autoApproveAt) return null;
+  const targetMs = new Date(autoApproveAt).getTime();
+  if (Number.isNaN(targetMs)) return null;
+  const diffMs = targetMs - Date.now();
+  if (diffMs <= 0) {
+    return {
+      isExpired: true,
+      daysLeft: 0,
+      hoursLeft: 0,
+      minutesLeft: 0,
+      label: "Plazo cumplido — listo para auto-aprobación",
+    };
+  }
+  const totalMinutes = Math.floor(diffMs / 60000);
+  const daysLeft = Math.floor(totalMinutes / (60 * 24));
+  const hoursLeft = Math.floor((totalMinutes % (60 * 24)) / 60);
+  const minutesLeft = totalMinutes % 60;
+  const label =
+    daysLeft > 0
+      ? `${daysLeft}d ${hoursLeft}h restantes`
+      : hoursLeft > 0
+      ? `${hoursLeft}h ${minutesLeft}m restantes`
+      : `${minutesLeft}m restantes`;
+
+  return { isExpired: false, daysLeft, hoursLeft, minutesLeft, label };
+}
+
 export interface OrderStatusMeta {
   label: string;
   description: string;
@@ -132,57 +325,57 @@ export function getOrderStatusMeta(status: OrderStatus): OrderStatusMeta {
   switch (status) {
     case "pendiente_acuerdo":
       return {
-        label: "Pendiente de Acuerdo",
-        description: "El cliente envió la solicitud. Ambas partes están acordando requerimientos y precio.",
+        label: "En acuerdo",
+        description: "El cliente envió su solicitud. Ambas partes están definiendo alcance y precio.",
         badgeVariant: "neutral",
         stepIndex: 0,
       };
     case "acordado":
       return {
         label: "Acordado",
-        description: "Requerimientos y precio fijados. El freelancer debe activar el pago.",
+        description: "Alcance confirmado. Listo para habilitar el pago protegido.",
         badgeVariant: "primary",
         stepIndex: 0,
       };
     case "esperando_pago":
       return {
-        label: "Esperando Pago en Escrow",
-        description: "El freelancer activó el pago. Esperando depósito del cliente en custodia segura.",
+        label: "Pendiente de pago",
+        description: "Propuesta aceptada. Esperando el pago del cliente para iniciar el trabajo.",
         badgeVariant: "warning",
         stepIndex: 1,
       };
     case "en_progreso":
       return {
-        label: "En Progreso",
-        description: "Pago retenido en custodia. El freelancer se encuentra realizando el trabajo.",
+        label: "En desarrollo",
+        description: "Pago asegurado por WorkIn. El profesional está trabajando en tu pedido.",
         badgeVariant: "accent",
         stepIndex: 2,
       };
     case "entregado":
       return {
         label: "Entregado",
-        description: "El freelancer entregó el trabajo. Esperando revisión y aprobación del cliente.",
+        description: "El profesional envió la entrega. Revísala para aprobar o pedir ajustes (se aprueba automáticamente en 5 días).",
         badgeVariant: "primary",
         stepIndex: 3,
       };
     case "aprobado":
       return {
         label: "Aprobado",
-        description: "El cliente aprobó la entrega con satisfacción.",
+        description: "Entrega aprobada y pago acreditado en la billetera del profesional.",
         badgeVariant: "accent",
         stepIndex: 4,
       };
     case "en_disputa":
       return {
-        label: "En Disputa",
-        description: "Hubo una discrepancia y se ha escalado a mediación de soporte.",
+        label: "En mediación",
+        description: "El pago está en pausa mientras el equipo de Soporte WorkIn revisa el caso.",
         badgeVariant: "danger",
         stepIndex: 3,
       };
     case "cerrado":
       return {
-        label: "Cerrado",
-        description: "Orden finalizada y archivada.",
+        label: "Finalizado",
+        description: "Pedido completado y archivado.",
         badgeVariant: "neutral",
         stepIndex: 4,
       };
@@ -190,7 +383,7 @@ export function getOrderStatusMeta(status: OrderStatus): OrderStatusMeta {
 }
 
 // ============================================================
-// Lógica de Disputas y Mediación (Fase 5)
+// Disputas y Mediación — Doble Regla Financiera (5% + 5%)
 // ============================================================
 
 export type DisputeStatus = "open" | "under_review" | "resolved" | "cancelled";
@@ -253,7 +446,7 @@ export function getDisputeReasonLabel(reason: DisputeReason | string): string {
 export function getDisputeDecisionLabel(decision: DisputeDecision | string): string {
   switch (decision) {
     case "no_liberar":
-      return "No Liberar Fondos (Reembolso 100% al Cliente)";
+      return "No Liberar Fondos (Reembolso al Cliente)";
     case "liberar_completo":
       return "Liberar Pago Completo (100% al Freelancer)";
     case "liberar_parcial":
@@ -274,7 +467,7 @@ export function getDisputeStatusMeta(status: DisputeStatus): DisputeStatusMeta {
     case "open":
       return {
         label: "Disputa Abierta",
-        description: "La disputa fue iniciada y está pendiente de revisión por el mediador.",
+        description: "La disputa fue iniciada y está pendiente de revisión por Soporte.",
         badgeVariant: "danger",
       };
     case "under_review":
@@ -298,8 +491,99 @@ export function getDisputeStatusMeta(status: DisputeStatus): DisputeStatusMeta {
   }
 }
 
+export interface DisputeSplitCalculation {
+  grossAmount: number;
+  clientPaidTotal: number;
+  freelancerPercentage: number;
+  clientPercentage: number;
+  freelancerGross: number;
+  freelancerNet: number;
+  clientRefund: number;
+  platformFee: number;
+  refundDestination: DisputeRefundDestination;
+}
+
+/**
+ * Doble regla financiera de WorkIn v3 (5% Protección Cliente + 5% Freelancer):
+ * - Reembolso total (0% freelancer) a Billetera WorkIn: devuelve 100% total (subtotal + 5% cliente), fee = 0.
+ * - Reembolso total (0% freelancer) externo: devuelve 100% subtotal, WorkIn conserva 5% Protección Escrow.
+ * - Liberación total (100% freelancer): freelancer recibe subtotal - 5%, WorkIn conserva 10%.
+ * - División parcial (X% freelancer sobre subtotal): freelancer recibe X% menos su 5%,
+ *   cliente recupera (100-X)% del subtotal, WorkIn conserva 5% protección + 5% sobre la parte del freelancer.
+ */
+export function calculateDisputeSplitV3(
+  subtotal: number,
+  clientProtectionFee: number,
+  freelancerPercentage: number,
+  refundDestination: DisputeRefundDestination = "wallet",
+  freelancerFeeRate = FREELANCER_SERVICE_FEE_RATE
+): DisputeSplitCalculation {
+  const safeSub = Math.max(0, roundMoney(subtotal));
+  const safeClientFee = Math.max(0, roundMoney(clientProtectionFee));
+  const clientPaidTotal = roundMoney(safeSub + safeClientFee);
+  const safePct = Math.max(0, Math.min(100, Number(freelancerPercentage) || 0));
+  const clientPct = roundMoney(100 - safePct);
+
+  if (safePct === 0) {
+    if (refundDestination === "wallet") {
+      return {
+        grossAmount: safeSub,
+        clientPaidTotal,
+        freelancerPercentage: 0,
+        clientPercentage: 100,
+        freelancerGross: 0,
+        freelancerNet: 0,
+        clientRefund: clientPaidTotal,
+        platformFee: 0,
+        refundDestination,
+      };
+    }
+    return {
+      grossAmount: safeSub,
+      clientPaidTotal,
+      freelancerPercentage: 0,
+      clientPercentage: 100,
+      freelancerGross: 0,
+      freelancerNet: 0,
+      clientRefund: safeSub,
+      platformFee: safeClientFee,
+      refundDestination,
+    };
+  }
+
+  const freelancerGross = roundMoney((safeSub * safePct) / 100);
+  const freelancerFeePart = roundMoney(freelancerGross * freelancerFeeRate);
+  const freelancerNet = roundMoney(freelancerGross - freelancerFeePart);
+  const clientRefund = roundMoney(safeSub - freelancerGross);
+  const platformFee = roundMoney(safeClientFee + freelancerFeePart);
+
+  return {
+    grossAmount: safeSub,
+    clientPaidTotal,
+    freelancerPercentage: safePct,
+    clientPercentage: clientPct,
+    freelancerGross,
+    freelancerNet,
+    clientRefund,
+    platformFee,
+    refundDestination,
+  };
+}
+
+/**
+ * Wrapper compatible para llamadas existentes con (subtotal, pct)
+ */
+export function calculateDisputeSplit(
+  subtotal: number,
+  freelancerPercentage: number,
+  refundDestination: DisputeRefundDestination = "wallet"
+): DisputeSplitCalculation {
+  const clientFee = roundMoney(Math.max(0, subtotal) * CLIENT_PROTECTION_FEE_RATE);
+  return calculateDisputeSplitV3(subtotal, clientFee, freelancerPercentage, refundDestination);
+}
+
 // ============================================================
-// Lógica de Reputación y Reseñas (Fase 6)
+// Reputación y Reseñas Bilaterales
 // ============================================================
 
 export function canLeaveReview(
@@ -312,6 +596,25 @@ export function canLeaveReview(
   const isClient = userId === orderClientId;
   const isOrderCompleted = orderStatus === "aprobado" || orderStatus === "cerrado";
   return isClient && isOrderCompleted;
+}
+
+export function canLeaveBilateralReview(
+  orderStatus: OrderStatus,
+  orderClientId: string,
+  orderFreelancerId: string,
+  userId: string,
+  existingReviewerRoles: ReviewerRole[] = []
+): { canReview: boolean; role: ReviewerRole | null } {
+  const isCompleted = orderStatus === "aprobado" || orderStatus === "cerrado";
+  if (!isCompleted) return { canReview: false, role: null };
+
+  if (userId === orderClientId && !existingReviewerRoles.includes("client")) {
+    return { canReview: true, role: "client" };
+  }
+  if (userId === orderFreelancerId && !existingReviewerRoles.includes("freelancer")) {
+    return { canReview: true, role: "freelancer" };
+  }
+  return { canReview: false, role: null };
 }
 
 export function canReplyToReview(
@@ -337,10 +640,7 @@ export function validateReviewInput(
   if (trimmedComment.length > 2000) {
     errors.push("El comentario no debe exceder los 2000 caracteres.");
   }
-  return {
-    isValid: errors.length === 0,
-    errors,
-  };
+  return { isValid: errors.length === 0, errors };
 }
 
 export function getRatingLabel(rating: number): string {
@@ -368,13 +668,7 @@ export interface RatingBreakdown {
 }
 
 export function calculateAverageRating(ratings: number[]): RatingBreakdown {
-  const breakdown: Record<1 | 2 | 3 | 4 | 5, number> = {
-    5: 0,
-    4: 0,
-    3: 0,
-    2: 0,
-    1: 0,
-  };
+  const breakdown: Record<1 | 2 | 3 | 4 | 5, number> = { 5: 0, 4: 0, 3: 0, 2: 0, 1: 0 };
 
   if (!ratings || ratings.length === 0) {
     return {
@@ -393,7 +687,7 @@ export function calculateAverageRating(ratings: number[]): RatingBreakdown {
   }
 
   const count = ratings.length;
-  const average = Number((sum / count).toFixed(2));
+  const average = roundMoney(sum / count);
   const percentages: Record<1 | 2 | 3 | 4 | 5, number> = {
     5: Math.round((breakdown[5] / count) * 100),
     4: Math.round((breakdown[4] / count) * 100),
@@ -402,16 +696,11 @@ export function calculateAverageRating(ratings: number[]): RatingBreakdown {
     1: Math.round((breakdown[1] / count) * 100),
   };
 
-  return {
-    average,
-    count,
-    breakdown,
-    percentages,
-  };
+  return { average, count, breakdown, percentages };
 }
 
 // ============================================================
-// Lógica de Mensajería y Chat en Tiempo Real (Fase 7)
+// Mensajería, Chat y Filtro Anti-Evasión Pre-Escrow
 // ============================================================
 
 export function canSendMessage(
@@ -427,18 +716,57 @@ export function canSendMessage(
 export function validateMessageInput(content: string): { isValid: boolean; error?: string } {
   const trimmed = (content || "").trim();
   if (!trimmed || trimmed.length === 0) {
-    return {
-      isValid: false,
-      error: "El mensaje no puede estar vacío.",
-    };
+    return { isValid: false, error: "El mensaje no puede estar vacío." };
   }
   if (trimmed.length > 4000) {
-    return {
-      isValid: false,
-      error: "El mensaje no puede exceder los 4000 caracteres.",
-    };
+    return { isValid: false, error: "El mensaje no puede exceder los 4000 caracteres." };
   }
   return { isValid: true };
+}
+
+export interface EvasionDetectionResult {
+  hasViolation: boolean;
+  reasons: Array<"email" | "phone" | "messaging_app" | "bank_or_payment">;
+  sanitizedText: string;
+}
+
+const EMAIL_REGEX = /\b[A-Z0-9._%+-]+@[A-Z0-9.-]+\.[A-Z]{2,}\b/gi;
+const PHONE_REGEX = /(?:\+?\d{1,3}[\s.-]?)?(?:\(?\d{2,4}\)?[\s.-]?)?\d{3,4}[\s.-]?\d{4}\b|\b[67]\d{7}\b/g;
+const MESSAGING_APP_REGEX =
+  /\b(?:whatsapp|wsp|wasap|wa\.me|telegram|t\.me|signal|instagram\.com|ig:|fb\.com|facebook\.com|skype|zoom\.us)\b/gi;
+const EXTERNAL_PAYMENT_REGEX =
+  /\b(?:cuenta\s+bancaria|nro\.?\s*de\s*cuenta|número\s+de\s+cuenta|tigo\s*money|binance\s*pay|paypal\.me|te\s+paso\s+(?:mi\s+)?qr|pagame\s+por\s+fuera|p[aá]game\s+directo)\b/gi;
+
+/**
+ * Analiza un mensaje enviado ANTES de que exista un Escrow activo y enmascara
+ * intentos de compartir datos de contacto o cobro por fuera de WorkIn.
+ */
+export function detectAndSanitizeEvasion(content: string): EvasionDetectionResult {
+  const reasons: EvasionDetectionResult["reasons"] = [];
+  let sanitized = content;
+
+  if (EMAIL_REGEX.test(content)) {
+    reasons.push("email");
+    sanitized = sanitized.replace(EMAIL_REGEX, "[correo oculto hasta confirmar el pedido]");
+  }
+  if (MESSAGING_APP_REGEX.test(content)) {
+    reasons.push("messaging_app");
+    sanitized = sanitized.replace(MESSAGING_APP_REGEX, "[contacto externo oculto por seguridad]");
+  }
+  if (EXTERNAL_PAYMENT_REGEX.test(content)) {
+    reasons.push("bank_or_payment");
+    sanitized = sanitized.replace(EXTERNAL_PAYMENT_REGEX, "[pago externo no permitido — usa Pago Protegido]");
+  }
+  if (PHONE_REGEX.test(sanitized)) {
+    reasons.push("phone");
+    sanitized = sanitized.replace(PHONE_REGEX, "[teléfono oculto hasta confirmar el pedido]");
+  }
+
+  return {
+    hasViolation: reasons.length > 0,
+    reasons,
+    sanitizedText: sanitized,
+  };
 }
 
 export function formatMessageDate(isoDate: string): string {
@@ -463,12 +791,8 @@ export function formatMessageDate(isoDate: string): string {
       minute: "2-digit",
     });
 
-    if (isToday) {
-      return timeStr;
-    }
-    if (isYesterday) {
-      return `Ayer, ${timeStr}`;
-    }
+    if (isToday) return timeStr;
+    if (isYesterday) return `Ayer, ${timeStr}`;
 
     return `${date.toLocaleDateString("es-ES", {
       day: "2-digit",
@@ -489,9 +813,9 @@ export function sortConversationsByRecent<
   });
 }
 
-// ---------------------------------------------------------------------------
-// Notificaciones (Fase 8)
-// ---------------------------------------------------------------------------
+// ============================================================
+// Notificaciones
+// ============================================================
 
 export function formatNotificationTime(isoDate: string): string {
   try {
@@ -503,50 +827,38 @@ export function formatNotificationTime(isoDate: string): string {
     const diffHours = Math.floor(diffMin / 60);
     const diffDays = Math.floor(diffHours / 24);
 
-    if (diffSec < 60) {
-      return "Hace un momento";
-    }
-    if (diffMin < 60) {
-      return `Hace ${diffMin} min`;
-    }
-    if (diffHours < 24) {
-      return `Hace ${diffHours} h`;
-    }
+    if (diffSec < 60) return "Hace un momento";
+    if (diffMin < 60) return `Hace ${diffMin} min`;
+    if (diffHours < 24) return `Hace ${diffHours} h`;
     if (diffDays === 1) {
       const timeStr = date.toLocaleTimeString("es-ES", { hour: "2-digit", minute: "2-digit" });
       return `Ayer, ${timeStr}`;
     }
-    if (diffDays < 7) {
-      return `Hace ${diffDays} días`;
-    }
+    if (diffDays < 7) return `Hace ${diffDays} días`;
 
-    return date.toLocaleDateString("es-ES", {
-      day: "2-digit",
-      month: "short",
-    });
+    return date.toLocaleDateString("es-ES", { day: "2-digit", month: "short" });
   } catch {
     return isoDate;
   }
 }
 
 export function getNotificationActionUrl(
-  type: string,
+  _type: string,
   data?: Record<string, unknown>
 ): string {
-  if (data?.url && typeof data.url === "string") {
-    return data.url;
-  }
   if (data?.order_id || data?.orderId) {
-    const id = String(data.order_id || data.orderId);
-    return `/orders/${id}`;
+    return `/orders/${String(data.order_id || data.orderId)}`;
   }
   if (data?.conversation_id || data?.conversationId) {
-    const id = String(data.conversation_id || data.conversationId);
-    return `/messages/${id}`;
+    return `/messages/${String(data.conversation_id || data.conversationId)}`;
+  }
+  if (data?.url && typeof data.url === "string") {
+    // Evitar rutas /disputes/:id huérfanas
+    if (data.url.startsWith("/disputes/")) return "/disputes";
+    return data.url;
   }
   if (data?.dispute_id || data?.disputeId) {
-    const id = String(data.dispute_id || data.disputeId);
-    return `/disputes/${id}`;
+    return "/disputes";
   }
   return "/notifications";
 }
@@ -565,7 +877,7 @@ export function getNotificationVisualConfig(type: string): NotificationVisualCon
         icon: "💰",
         bgClass: "bg-emerald-50 border-emerald-200",
         textClass: "text-emerald-700",
-        label: "Pago Escrow",
+        label: "Pago confirmado",
       };
     case "order_delivered":
       return {
@@ -626,9 +938,9 @@ export function countUnreadNotifications<T extends { isRead: boolean }>(
   return notifications.filter((n) => !n.isRead).length;
 }
 
-// ---------------------------------------------------------------------------
-// Soporte y Backoffice (Fase 9)
-// ---------------------------------------------------------------------------
+// ============================================================
+// Permisos RBAC y KYC (Soporte vs SuperAdmin vs Freelancer)
+// ============================================================
 
 export function hasSupportAccess(roles?: string[] | null): boolean {
   if (!roles || !Array.isArray(roles)) return false;
@@ -640,52 +952,97 @@ export function hasAdminAccess(roles?: string[] | null): boolean {
   return roles.includes("admin");
 }
 
-export interface DisputeSplitCalculation {
-  grossAmount: number;
-  freelancerPercentage: number;
-  clientPercentage: number;
-  freelancerGross: number;
-  freelancerNet: number;
-  clientRefund: number;
-  platformFee: number;
+export function canPublishServices(
+  roles?: string[] | null,
+  kycStatus?: KycStatus | null,
+  isSuspended = false
+): boolean {
+  if (isSuspended) return false;
+  return Boolean(roles?.includes("freelancer")) && kycStatus === "approved";
 }
 
-export function calculateDisputeSplit(
-  freelancerPrice: number,
-  freelancerPercentage: number
-): DisputeSplitCalculation {
-  const safePct = Math.max(0, Math.min(100, Number(freelancerPercentage) || 0));
-  const clientPct = 100 - safePct;
-  const safeGross = Math.max(0, Number(freelancerPrice) || 0);
-
-  const freelancerGross = Number(((safeGross * safePct) / 100).toFixed(2));
-  const clientRefund = Number((safeGross - freelancerGross).toFixed(2));
-  // El freelancer conserva el 100% de su porción en el veredicto;
-  // la comisión ya fue asumida por el cliente al momento de depositar.
-  const platformFee = 0;
-  const freelancerNet = freelancerGross;
-
-  return {
-    grossAmount: safeGross,
-    freelancerPercentage: safePct,
-    clientPercentage: clientPct,
-    freelancerGross,
-    freelancerNet,
-    clientRefund,
-    platformFee,
-  };
+export function canSubmitProjectProposal(
+  roles?: string[] | null,
+  kycStatus?: KycStatus | null,
+  isSuspended = false
+): boolean {
+  return canPublishServices(roles, kycStatus, isSuspended);
 }
 
-export function formatCurrency(amount: number | string | null | undefined): string {
-  const num = Number(amount) || 0;
-  return new Intl.NumberFormat("es-BO", {
-    style: "currency",
-    currency: "BOB",
-    minimumFractionDigits: 2,
-    maximumFractionDigits: 2,
-  }).format(num);
+export function canApproveKyc(roles?: string[] | null): boolean {
+  return hasSupportAccess(roles);
 }
 
+export function canModerateContent(roles?: string[] | null): boolean {
+  return hasSupportAccess(roles);
+}
 
+export function canProcessWithdrawals(roles?: string[] | null): boolean {
+  return hasAdminAccess(roles);
+}
 
+export function canManagePlatformSettings(roles?: string[] | null): boolean {
+  return hasAdminAccess(roles);
+}
 
+// ============================================================
+// Etiquetas Legibles de Estados (Cero Enums Crudos en UI)
+// ============================================================
+
+export function getOpenProjectStatusLabel(status: OpenProjectStatus | string): string {
+  switch (status) {
+    case "open":
+      return "Abierto";
+    case "in_progress":
+      return "En curso";
+    case "closed":
+      return "Cerrado";
+    case "cancelled":
+      return "Cancelado";
+    case "moderated_hidden":
+      return "Oculto por moderación";
+    default:
+      return status;
+  }
+}
+
+export function getWithdrawalStatusLabel(status: WithdrawalStatus | string): string {
+  switch (status) {
+    case "pending":
+      return "En proceso";
+    case "approved":
+      return "Aprobado";
+    case "completed":
+      return "Completado";
+    case "rejected":
+      return "Rechazado";
+    default:
+      return status;
+  }
+}
+
+export function getWithdrawalMethodLabel(method: WithdrawalMethod | string): string {
+  switch (method) {
+    case "solana_usdc":
+      return "Billetera USDT (Red Solana)";
+    case "banco_bolivia":
+      return "Transferencia bancaria (histórico)";
+    case "qr_simple":
+      return "QR Simple (histórico)";
+    default:
+      return method;
+  }
+}
+
+export function getServiceTierLabel(tier: "basico" | "estandar" | "premium" | string): string {
+  switch (tier) {
+    case "basico":
+      return "Básico";
+    case "estandar":
+      return "Estándar";
+    case "premium":
+      return "Premium";
+    default:
+      return tier;
+  }
+}

@@ -10,15 +10,12 @@ export default function MessagesPage() {
   const { id: routeConversationId } = useParams<{ id?: string }>();
   const navigate = useNavigate();
 
-  const {
-    conversations,
-    loading: loadingConversations,
-  } = useConversations();
+  const { conversations, loading: loadingConversations } = useConversations();
 
-  // Si hay ID en la URL usamos ese, o null si estamos en /messages
-  const activeConversationId = routeConversationId || (conversations.length > 0 && window.innerWidth >= 768 ? conversations[0].id : undefined);
+  const activeConversationId =
+    routeConversationId ||
+    (conversations.length > 0 && window.innerWidth >= 768 ? conversations[0].id : undefined);
 
-  // Redirigir en desktop al primer chat si estamos en /messages sin ID
   useEffect(() => {
     if (!routeConversationId && conversations.length > 0 && window.innerWidth >= 768) {
       navigate(`/messages/${conversations[0].id}`, { replace: true });
@@ -28,9 +25,13 @@ export default function MessagesPage() {
   const {
     conversation,
     messages,
+    hasActiveEscrow,
     loading: loadingChat,
     sending,
     sendMessage,
+    sendProposal,
+    acceptProposal,
+    updateProposal,
     messagesEndRef,
   } = useChat(activeConversationId);
 
@@ -44,11 +45,10 @@ export default function MessagesPage() {
 
   return (
     <DashboardLayout
-      title="Mensajes y Chat"
-      subtitle="Comunícate directamente con clientes y freelancers en tiempo real."
+      title="Mensajes y Propuestas"
+      subtitle="Coordina los detalles de tu proyecto, recibe propuestas formales y contrata con pago protegido."
     >
-      <div className="min-h-[500px] h-[calc(100vh-9rem)] sm:h-[calc(100vh-13rem)] bg-white rounded-2xl border border-slate-200/80 overflow-hidden shadow-2xs flex">
-        {/* Sidebar: Lista de Conversaciones */}
+      <div className="min-h-[500px] h-[calc(100vh-9rem)] sm:h-[calc(100vh-13rem)] bg-white rounded-2xl border border-slate-200/90 overflow-hidden shadow-2xs flex">
         <div
           className={`w-full md:w-80 lg:w-96 flex-shrink-0 h-full ${
             routeConversationId ? "hidden md:flex" : "flex"
@@ -62,18 +62,21 @@ export default function MessagesPage() {
           />
         </div>
 
-        {/* Ventana de Chat Activo */}
         <div
-          className={`flex-1 h-full ${
+          className={`flex-1 h-full min-w-0 ${
             !routeConversationId ? "hidden md:flex" : "flex"
           }`}
         >
           <ChatWindow
             conversation={conversation}
             messages={messages}
+            hasActiveEscrow={hasActiveEscrow}
             loading={loadingChat}
             sending={sending}
             onSendMessage={sendMessage}
+            onSendProposal={sendProposal}
+            onAcceptProposal={acceptProposal}
+            onUpdateProposal={updateProposal}
             messagesEndRef={messagesEndRef}
             onBackToList={handleBackToList}
           />

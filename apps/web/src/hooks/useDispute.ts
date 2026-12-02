@@ -7,7 +7,12 @@ import {
   sendDisputeMessage,
 } from "@freelance/api";
 import { supabase } from "../shared/lib/supabaseClient";
-import type { DisputeWithDetails, DisputeDecision } from "@freelance/types";
+import type {
+  DisputeWithDetails,
+  DisputeDecision,
+  DisputeRefundDestination,
+  MessageAttachment,
+} from "@freelance/types";
 
 export function useDispute(orderId: string | undefined) {
   const { user, roles } = useAuth();
@@ -16,36 +21,36 @@ export function useDispute(orderId: string | undefined) {
   const [error, setError] = useState<string | null>(null);
   const [submitting, setSubmitting] = useState(false);
 
-  const fetchDispute = useCallback(async (silent = false) => {
-    if (!orderId) {
-      setDispute(null);
-      setLoading(false);
-      return;
-    }
-
-    if (!silent) {
-      setLoading(true);
-    }
-    setError(null);
-    try {
-      const { data, error: dErr } = await getDisputeByOrderId(supabase, orderId);
-      if (dErr) {
-        setError(dErr.message);
-      } else {
-        setDispute(data);
+  const fetchDispute = useCallback(
+    async (silent = false) => {
+      if (!orderId) {
+        setDispute(null);
+        setLoading(false);
+        return;
       }
-    } catch (err: unknown) {
-      setError(err instanceof Error ? err.message : "Error al cargar la disputa");
-    } finally {
-      setLoading(false);
-    }
-  }, [orderId]);
+
+      if (!silent) setLoading(true);
+      setError(null);
+      try {
+        const { data, error: dErr } = await getDisputeByOrderId(supabase, orderId);
+        if (dErr) {
+          setError(dErr.message);
+        } else {
+          setDispute(data);
+        }
+      } catch (err: unknown) {
+        setError(err instanceof Error ? err.message : "Error al cargar la disputa");
+      } finally {
+        setLoading(false);
+      }
+    },
+    [orderId]
+  );
 
   useEffect(() => {
     fetchDispute();
   }, [fetchDispute]);
 
-  // Suscripción Realtime a cambios en disputas y mensajes de disputa
   useEffect(() => {
     if (!orderId) return;
 
@@ -53,56 +58,39 @@ export function useDispute(orderId: string | undefined) {
       .channel(`dispute_realtime_${orderId}`)
       .on(
         "postgres_changes",
-        {
-          event: "*",
-          schema: "public",
-          table: "disputes",
-          filter: `order_id=eq.${orderId}`,
-        },
-        () => {
-          fetchDispute(true);
-        }
+        { event: "*", schema: "public", table: "disputes", filter: `order_id=eq.${orderId}` },
+        () => fetchDispute(true)
       )
       .on(
         "postgres_changes",
-        {
-          event: "*",
-          schema: "public",
-          table: "dispute_messages",
-        },
-        () => {
-          fetchDispute(true);
-        }
+        { event: "*", schema: "public", table: "dispute_messages" },
+        () => fetchDispute(true)
       )
       .subscribe();
 
-    const handleFocusOrVisible = () => {
-      if (document.visibilityState === "visible") {
-        fetchDispute(true);
-      }
+    const handleVisible = () => {
+      if (document.visibilityState === "visible") fetchDispute(true);
     };
 
-    window.addEventListener("focus", handleFocusOrVisible);
-    document.addEventListener("visibilitychange", handleFocusOrVisible);
+    window.addEventListener("focus", handleVisible);
+    document.addEventListener("visibilitychange", handleVisible);
 
     const pollInterval = setInterval(() => {
-      if (document.visibilityState === "visible") {
-        fetchDispute(true);
-      }
-    }, 5000);
+      if (document.visibilityState === "visible") fetchDispute(true);
+    }, 6000);
 
     return () => {
       supabase.removeChannel(channel);
-      window.removeEventListener("focus", handleFocusOrVisible);
-      document.removeEventListener("visibilitychange", handleFocusOrVisible);
+      window.removeEventListener("focus", handleVisible);
+      document.removeEventListener("visibilitychange", handleVisible);
       clearInterval(pollInterval);
     };
   }, [orderId, fetchDispute]);
 
-  // Abrir Disputa
   const createDispute = async (
     reason: string,
     description: string,
+    evidenceAttachments: MessageAttachment[] = [],
     initialMessage?: string
   ) => {
     if (!orderId || !user) return { success: false, error: "No autorizado" };
@@ -113,21 +101,23 @@ export function useDispute(orderId: string | undefined) {
         reason,
         description,
         initialMessage,
+        evidenceAttachments,
       });
 
       if (oErr) throw oErr;
       await fetchDispute();
       return { success: true, data, error: null };
     } catch (err: unknown) {
-      const msg = err instanceof Error ? err.message : "Error al abrir la disputa";
-      return { success: false, error: msg };
+      return {
+        success: false,
+        error: err instanceof Error ? err.message : "Error al abrir la disputa",
+      };
     } finally {
       setSubmitting(false);
     }
   };
 
-  // Enviar mensaje en el hilo
-  const postMessage = async (message: string, attachments: unknown[] = []) => {
+  const postMessage = async (message: string, attachments: MessageAttachment[] = []) => {
     if (!dispute || !user) return { success: false, error: "No autorizado" };
     setSubmitting(true);
     try {
@@ -145,18 +135,20 @@ export function useDispute(orderId: string | undefined) {
       await fetchDispute();
       return { success: true, error: null };
     } catch (err: unknown) {
-      const msg = err instanceof Error ? err.message : "Error al enviar mensaje";
-      return { success: false, error: msg };
+      return {
+        success: false,
+        error: err instanceof Error ? err.message : "Error al enviar mensaje",
+      };
     } finally {
       setSubmitting(false);
     }
   };
 
-  // Emitir veredicto de resolución
   const resolve = async (
     decision: DisputeDecision,
     freelancerPercentage: number,
-    notes: string
+    notes: string,
+    refundDestination: DisputeRefundDestination = "wallet"
   ) => {
     if (!dispute || !user) return { success: false, error: "No autorizado" };
     setSubmitting(true);
@@ -166,15 +158,18 @@ export function useDispute(orderId: string | undefined) {
         dispute.id,
         decision,
         freelancerPercentage,
-        notes
+        notes,
+        refundDestination
       );
 
       if (rErr) throw rErr;
       await fetchDispute();
       return { success: true, data, error: null };
     } catch (err: unknown) {
-      const msg = err instanceof Error ? err.message : "Error al resolver la disputa";
-      return { success: false, error: msg };
+      return {
+        success: false,
+        error: err instanceof Error ? err.message : "Error al resolver la disputa",
+      };
     } finally {
       setSubmitting(false);
     }

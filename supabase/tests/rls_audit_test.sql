@@ -36,10 +36,14 @@ VALUES
 ON CONFLICT (id) DO NOTHING;
 
 -- El trigger handle_new_user() crea profiles y user_roles automáticamente.
--- Asignar rol freelancer al usuario 2
+-- Asignar rol freelancer y KYC aprobado al usuario 2
 INSERT INTO public.user_roles (user_id, role, active)
 VALUES ('aaaaaaaa-0000-0000-0000-000000000002', 'freelancer', true)
 ON CONFLICT (user_id, role) DO UPDATE SET active = true;
+
+UPDATE public.profiles
+SET kyc_status = 'approved', is_verified = true
+WHERE id = 'aaaaaaaa-0000-0000-0000-000000000002';
 
 -- Crear servicio de prueba del freelancer
 INSERT INTO public.services (id, freelancer_id, category_id, title, description, price, delivery_days, status)
@@ -150,8 +154,13 @@ VALUES (
 )
 ON CONFLICT (id) DO NOTHING;
 
-INSERT INTO public.reviews (id, order_id, client_id, freelancer_id, service_id, rating, comment)
-VALUES ('99999999-0000-0000-0000-000000000001', 'cccccccc-0000-0000-0000-000000000002', 'aaaaaaaa-0000-0000-0000-000000000001', 'aaaaaaaa-0000-0000-0000-000000000002', 'bbbbbbbb-0000-0000-0000-000000000001', 5, 'Excelente trabajo de prueba')
+INSERT INTO public.reviews (id, order_id, client_id, freelancer_id, service_id, rating, comment, reviewer_role, is_published)
+VALUES ('99999999-0000-0000-0000-000000000001', 'cccccccc-0000-0000-0000-000000000002', 'aaaaaaaa-0000-0000-0000-000000000001', 'aaaaaaaa-0000-0000-0000-000000000002', 'bbbbbbbb-0000-0000-0000-000000000001', 5, 'Excelente trabajo de prueba', 'client', true)
+ON CONFLICT (id) DO NOTHING;
+
+-- Insertar segunda reseña bilateral para activar revelación pública automática
+INSERT INTO public.reviews (id, order_id, client_id, freelancer_id, service_id, rating, comment, reviewer_role)
+VALUES ('99999999-0000-0000-0000-000000000002', 'cccccccc-0000-0000-0000-000000000002', 'aaaaaaaa-0000-0000-0000-000000000001', 'aaaaaaaa-0000-0000-0000-000000000002', 'bbbbbbbb-0000-0000-0000-000000000001', 5, 'Excelente cliente, comunicación muy clara', 'freelancer')
 ON CONFLICT (id) DO NOTHING;
 
 COMMIT;
@@ -814,12 +823,68 @@ BEGIN
 END $$;
 
 -- ============================================================
+-- 20. AUDITORÍA v3: KYC OBLIGATORIO, PROTECCIÓN DE PROFILES Y WALLETS
+-- ============================================================
+DO $$
+DECLARE
+    v_count INTEGER;
+    v_cat_id UUID;
+    v_err_caught BOOLEAN;
+BEGIN
+    RAISE NOTICE '';
+    RAISE NOTICE '── 20. v3 KYC, Protección Profiles, Public View y Wallets ──';
+
+    SELECT id INTO v_cat_id FROM public.categories LIMIT 1;
+
+    -- Test 20.1: Visitante anónimo (sin login) puede consultar public_profiles
+    SET LOCAL ROLE anon;
+    SELECT count(*) INTO v_count FROM public.public_profiles WHERE id = 'aaaaaaaa-0000-0000-0000-000000000002';
+    PERFORM _rls_test_assert('Anon puede leer public_profiles del freelancer', true, v_count = 1);
+
+    -- Test 20.2: Usuario normal NO puede auto-verificarse (is_verified = true)
+    SET LOCAL ROLE authenticated;
+    SET LOCAL "request.jwt.claims" = '{"sub":"aaaaaaaa-0000-0000-0000-000000000003","role":"authenticated"}';
+    v_err_caught := false;
+    BEGIN
+        UPDATE public.profiles SET is_verified = true, kyc_status = 'approved' WHERE id = 'aaaaaaaa-0000-0000-0000-000000000003';
+    EXCEPTION WHEN OTHERS THEN
+        v_err_caught := true;
+    END;
+    PERFORM _rls_test_assert('Usuario NO puede auto-aprobarse KYC ni is_verified', true, v_err_caught);
+
+    -- Test 20.3: Freelancer SIN KYC aprobado NO puede publicar servicio
+    v_err_caught := false;
+    BEGIN
+        INSERT INTO public.services (freelancer_id, category_id, title, description, price, currency, delivery_days)
+        VALUES ('aaaaaaaa-0000-0000-0000-000000000003', v_cat_id, 'Sin KYC', 'Debe fallar', 100, 'BOB', 3);
+    EXCEPTION WHEN OTHERS THEN
+        v_err_caught := true;
+    END;
+    PERFORM _rls_test_assert('Freelancer SIN KYC aprobado NO puede INSERT servicio', true, v_err_caught);
+
+    -- Test 20.4: Outsider NO puede modificar platform_settings
+    UPDATE public.platform_settings SET usd_to_bob_rate = 1.00 WHERE id = 'default';
+    GET DIAGNOSTICS v_count = ROW_COUNT;
+    PERFORM _rls_test_count('Usuario normal NO puede UPDATE platform_settings', 0, v_count);
+
+    -- Test 20.5: Outsider NO ve billeteras ajenas
+    PERFORM public.ensure_user_wallet('aaaaaaaa-0000-0000-0000-000000000002', 'BOB');
+    SELECT count(*) INTO v_count FROM public.wallets WHERE user_id = 'aaaaaaaa-0000-0000-0000-000000000002';
+    PERFORM _rls_test_count('Outsider NO puede ver wallet ajena', 0, v_count);
+
+    RESET ROLE;
+    RESET "request.jwt.claims";
+END $$;
+
+-- ============================================================
 -- CLEANUP: Eliminar datos de prueba
 -- ============================================================
 BEGIN;
 
+DELETE FROM public.wallets WHERE user_id IN ('aaaaaaaa-0000-0000-0000-000000000001', 'aaaaaaaa-0000-0000-0000-000000000002', 'aaaaaaaa-0000-0000-0000-000000000003');
+
 -- Eliminar en orden inverso de dependencias
-DELETE FROM public.reviews WHERE id = '99999999-0000-0000-0000-000000000001';
+DELETE FROM public.reviews WHERE id IN ('99999999-0000-0000-0000-000000000001', '99999999-0000-0000-0000-000000000002');
 DELETE FROM public.dispute_messages WHERE id = '88888888-0000-0000-0000-000000000001';
 DELETE FROM public.disputes WHERE id = '77777777-0000-0000-0000-000000000001';
 DELETE FROM public.notifications WHERE id IN ('66666666-0000-0000-0000-000000000001', '66666666-0000-0000-0000-000000000002');

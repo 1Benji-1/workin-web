@@ -1,5 +1,4 @@
 import React, { useState } from "react";
-import { Link } from "react-router-dom";
 import { useNotifications } from "../../hooks/useNotifications";
 import { NotificationItem } from "./NotificationItem";
 import { Button } from "@freelance/ui";
@@ -63,7 +62,7 @@ export function NotificationsPage() {
   return (
     <DashboardLayout
       title="Centro de Notificaciones"
-      subtitle="Historial en tiempo real de actualizaciones de pagos en escrow, entregas, disputas y chat."
+      subtitle="Historial en tiempo real de tus pedidos, pagos protegidos, entregas y mensajes."
       actions={
         <div className="flex items-center gap-2">
           <button

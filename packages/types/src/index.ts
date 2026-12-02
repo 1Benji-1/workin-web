@@ -2,6 +2,29 @@
 export type { Database, Json, Tables, TablesInsert, TablesUpdate } from "./database.types";
 
 export type Role = "cliente" | "freelancer" | "admin" | "soporte";
+export type CurrencyCode = "BOB" | "USD";
+export type AppLocale = "es" | "en";
+export type AvailabilityStatus = "available" | "busy" | "unavailable";
+export type KycStatus = "not_submitted" | "pending" | "approved" | "rejected";
+export type KycDocumentType = "ci" | "pasaporte" | "credencial_universitaria";
+export type PaymentProviderType = "qr_bolivia" | "stripe_card" | "solana_usdc" | "wallet_balance";
+export type PaymentMode = "single" | "milestones";
+export type DisputeRefundDestination = "wallet" | "external";
+export type WithdrawalMethod = "banco_bolivia" | "qr_simple" | "solana_usdc";
+export type WithdrawalStatus = "pending" | "approved" | "completed" | "rejected";
+
+export interface PlatformSettings {
+  id: string;
+  usdToBobRate: number;
+  clientFeeRate: number;
+  freelancerFeeRate: number;
+  autoApproveDays: number;
+  reviewRevealDays: number;
+  minOrderBob: number;
+  minOrderUsd: number;
+  updatedBy?: string | null;
+  updatedAt: string;
+}
 
 export interface PortfolioItem {
   id: string;
@@ -25,8 +48,85 @@ export interface UserProfile {
   roles: Role[];
   ratingAvg?: number;
   reviewsCount?: number;
+  // Campos v3
+  country?: string;
+  city?: string | null;
+  languages?: string[];
+  education?: string | null;
+  availability?: AvailabilityStatus;
+  responseTimeHours?: number;
+  kycStatus?: KycStatus;
+  isVerified?: boolean;
+  isSuspended?: boolean;
+  clientRatingAvg?: number;
+  clientReviewsCount?: number;
+  preferredLanguage?: AppLocale;
+  preferredCurrency?: CurrencyCode;
+  solanaWalletAddress?: string | null;
   createdAt: string;
   updatedAt: string;
+}
+
+export interface PublicFreelancerProfile {
+  id: string;
+  fullName: string | null;
+  avatarUrl: string | null;
+  headline: string | null;
+  bio: string | null;
+  hourlyRate: number | null;
+  skills: string[];
+  portfolio: PortfolioItem[];
+  country: string;
+  city: string | null;
+  languages: string[];
+  education: string | null;
+  availability: AvailabilityStatus;
+  responseTimeHours: number;
+  kycStatus: KycStatus;
+  isVerified: boolean;
+  ratingAvg: number;
+  reviewsCount: number;
+  clientRatingAvg: number;
+  clientReviewsCount: number;
+  createdAt: string;
+}
+
+export interface FreelancerVerification {
+  id: string;
+  userId: string;
+  documentType: KycDocumentType;
+  documentNumber: string;
+  country: string;
+  city: string;
+  universityOrInstitution: string | null;
+  documentFrontUrl: string;
+  documentBackUrl: string | null;
+  selfieUrl: string | null;
+  status: "pending" | "approved" | "rejected";
+  reviewerId: string | null;
+  rejectionReason: string | null;
+  submittedAt: string;
+  reviewedAt: string | null;
+  createdAt: string;
+  updatedAt: string;
+  user?: {
+    id: string;
+    fullName: string | null;
+    avatarUrl: string | null;
+    headline: string | null;
+    languages?: string[];
+  } | null;
+}
+
+export interface SubmitKycPayload {
+  documentType: KycDocumentType;
+  documentNumber: string;
+  country: string;
+  city: string;
+  documentFrontUrl: string;
+  documentBackUrl?: string | null;
+  selfieUrl?: string | null;
+  universityOrInstitution?: string | null;
 }
 
 export interface Category {
@@ -56,9 +156,13 @@ export interface Service {
   title: string;
   description: string;
   price: number;
+  currency?: CurrencyCode;
   deliveryDays: number;
   coverImage: string | null;
   status: "active" | "paused" | "draft";
+  isModeratedHidden?: boolean;
+  moderationReason?: string | null;
+  allowCustomProposals?: boolean;
   rating: number;
   reviewsCount: number;
   createdAt: string;
@@ -72,6 +176,10 @@ export interface ServiceWithFreelancer extends Service {
     avatarUrl: string | null;
     headline: string | null;
     skills: string[];
+    country?: string;
+    city?: string | null;
+    languages?: string[];
+    isVerified?: boolean;
   };
   category: {
     id: string;
@@ -87,10 +195,109 @@ export interface ServiceFilterParams {
   categorySlug?: string;
   minPrice?: number;
   maxPrice?: number;
+  currency?: CurrencyCode;
   maxDeliveryDays?: number;
   minRating?: number;
+  language?: string;
+  sortBy?: "recent" | "rating" | "price_asc" | "price_desc";
   freelancerId?: string;
+  page?: number;
+  pageSize?: number;
+  excludeServiceId?: string;
 }
+
+// ============================================================
+// Proyectos Abiertos (Marketplace Híbrido v3) y Favoritos
+// ============================================================
+
+export type OpenProjectStatus =
+  | "open"
+  | "in_progress"
+  | "closed"
+  | "cancelled"
+  | "moderated_hidden";
+
+export type ProposalStatus = "pending" | "accepted" | "rejected" | "withdrawn";
+
+export interface MilestonePlanInput {
+  title: string;
+  description?: string;
+  subtotal: number;
+  deliveryDays: number;
+}
+
+export interface OpenProject {
+  id: string;
+  clientId: string;
+  categoryId: string;
+  title: string;
+  description: string;
+  budgetMin: number | null;
+  budgetMax: number | null;
+  currency: CurrencyCode;
+  deliveryDays: number;
+  preferredLanguage: string;
+  attachments: MessageAttachment[];
+  status: OpenProjectStatus;
+  moderationReason?: string | null;
+  acceptedProposalId?: string | null;
+  createdAt: string;
+  updatedAt: string;
+  client?: {
+    id: string;
+    fullName: string | null;
+    avatarUrl: string | null;
+    country?: string;
+    clientRatingAvg?: number;
+    clientReviewsCount?: number;
+  } | null;
+  category?: {
+    id: string;
+    name: string;
+    slug: string;
+    icon: string | null;
+  } | null;
+  proposalsCount?: number;
+}
+
+export interface ProjectProposal {
+  id: string;
+  projectId: string;
+  freelancerId: string;
+  coverLetter: string;
+  proposedPrice: number;
+  currency: CurrencyCode;
+  deliveryDays: number;
+  revisionsIncluded: number;
+  paymentMode: PaymentMode;
+  milestonesPlan: MilestonePlanInput[];
+  status: ProposalStatus;
+  createdAt: string;
+  updatedAt: string;
+  freelancer?: {
+    id: string;
+    fullName: string | null;
+    avatarUrl: string | null;
+    headline: string | null;
+    ratingAvg?: number;
+    reviewsCount?: number;
+    isVerified?: boolean;
+    country?: string;
+    city?: string | null;
+  } | null;
+}
+
+export interface FavoriteItem {
+  id: string;
+  userId: string;
+  serviceId: string | null;
+  freelancerId: string | null;
+  createdAt: string;
+}
+
+// ============================================================
+// Órdenes, Hitos, Entregas y Propuestas Formales
+// ============================================================
 
 export type OrderStatus =
   | "pendiente_acuerdo"
@@ -102,12 +309,79 @@ export type OrderStatus =
   | "en_disputa"
   | "cerrado";
 
+export type MilestoneStatus =
+  | "pendiente"
+  | "esperando_pago"
+  | "en_progreso"
+  | "entregado"
+  | "aprobado"
+  | "en_disputa"
+  | "reembolsado"
+  | "cancelado";
+
 export interface OrderRequirement {
   id: string;
   orderId: string;
   description: string;
   isCompleted: boolean;
   createdAt: string;
+}
+
+export interface OrderMilestone {
+  id: string;
+  orderId: string;
+  position: number;
+  title: string;
+  description: string | null;
+  subtotal: number;
+  clientFee: number;
+  freelancerFee: number;
+  totalCharged: number;
+  freelancerNet: number;
+  currency: CurrencyCode;
+  deliveryDays: number;
+  status: MilestoneStatus;
+  deliveredAt: string | null;
+  autoApproveAt: string | null;
+  completedAt: string | null;
+  createdAt: string;
+  updatedAt: string;
+}
+
+export interface OrderDelivery {
+  id: string;
+  orderId: string;
+  milestoneId: string | null;
+  senderId: string;
+  notes: string;
+  attachments: MessageAttachment[];
+  externalLinks: string[];
+  status: "submitted" | "approved" | "changes_requested";
+  revisionFeedback: string | null;
+  createdAt: string;
+}
+
+export interface ChatProposal {
+  id: string;
+  conversationId: string;
+  messageId: string | null;
+  senderId: string;
+  clientId: string;
+  freelancerId: string;
+  serviceId: string | null;
+  title: string;
+  description: string;
+  currency: CurrencyCode;
+  subtotal: number;
+  deliveryDays: number;
+  revisionsIncluded: number;
+  paymentMode: PaymentMode;
+  deliverables: string[];
+  milestones: MilestonePlanInput[];
+  status: "pending" | "accepted" | "rejected" | "expired" | "withdrawn";
+  resultingOrderId: string | null;
+  createdAt: string;
+  updatedAt: string;
 }
 
 export interface OrderStatusHistory {
@@ -131,11 +405,24 @@ export interface Order {
   freelancerId: string;
   serviceId: string | null;
   packageId: string | null;
+  projectId?: string | null;
+  proposalId?: string | null;
   title: string;
   description: string;
+  currency?: CurrencyCode;
+  subtotal?: number | null;
+  clientFee?: number | null;
+  freelancerFee?: number | null;
   price: number | null;
   freelancerPrice?: number | null;
   commissionAmount?: number | null;
+  exchangeRateSnapshot?: number;
+  paymentMode?: PaymentMode;
+  revisionsIncluded?: number;
+  revisionsUsed?: number;
+  autoApproveAt?: string | null;
+  cancelRequestedBy?: string | null;
+  cancelReason?: string | null;
   deliveryDays: number;
   status: OrderStatus;
   agreedAt: string | null;
@@ -169,6 +456,8 @@ export interface OrderWithDetails extends Order {
     } | null;
   } | null;
   requirements: OrderRequirement[];
+  milestones?: OrderMilestone[];
+  deliveries?: OrderDelivery[];
   statusHistory: OrderStatusHistory[];
   escrowHold?: EscrowHold | null;
   payment?: Payment | null;
@@ -182,10 +471,18 @@ export interface CreateOrderPayload {
   packageId?: string;
   title: string;
   description: string;
+  currency?: CurrencyCode;
+  subtotal?: number | null;
   price?: number | null;
   deliveryDays: number;
+  revisionsIncluded?: number;
   requirements?: string[];
+  directCheckout?: boolean;
 }
+
+// ============================================================
+// Pagos, Escrow y Billetera Interna (v3)
+// ============================================================
 
 export type PaymentStatus =
   | "pending"
@@ -201,17 +498,15 @@ export type EscrowStatus =
   | "partially_released"
   | "refunded";
 
-export type PayoutStatus =
-  | "pending"
-  | "completed"
-  | "failed";
+export type PayoutStatus = "pending" | "completed" | "failed";
 
 export interface Payment {
   id: string;
   orderId: string;
+  milestoneId?: string | null;
   clientId: string;
   amount: number;
-  currency: string;
+  currency: CurrencyCode | string;
   status: PaymentStatus;
   paymentProvider: string;
   providerTransactionId: string | null;
@@ -222,7 +517,12 @@ export interface Payment {
 export interface EscrowHold {
   id: string;
   orderId: string;
+  milestoneId?: string | null;
   paymentId: string;
+  currency?: CurrencyCode;
+  subtotal?: number | null;
+  clientFee?: number;
+  freelancerFee?: number;
   amount: number;
   platformFee: number;
   netAmount: number;
@@ -235,8 +535,10 @@ export interface EscrowHold {
 export interface Payout {
   id: string;
   orderId: string;
+  milestoneId?: string | null;
   freelancerId: string;
   amount: number;
+  currency?: CurrencyCode;
   status: PayoutStatus;
   payoutProvider: string;
   providerPayoutId: string | null;
@@ -247,11 +549,77 @@ export interface Payout {
 export interface PlatformFee {
   id: string;
   orderId: string;
+  milestoneId?: string | null;
   escrowId: string;
+  currency?: CurrencyCode;
   feePercentage: number;
+  clientFeeAmount?: number;
+  freelancerFeeAmount?: number;
   feeAmount: number;
   createdAt: string;
 }
+
+export interface Wallet {
+  id: string;
+  userId: string;
+  currency: CurrencyCode;
+  availableBalance: number;
+  escrowBalance: number;
+  totalEarned: number;
+  totalWithdrawn: number;
+  createdAt: string;
+  updatedAt: string;
+}
+
+export type WalletTransactionType =
+  | "escrow_hold"
+  | "escrow_release"
+  | "escrow_refund_wallet"
+  | "escrow_refund_external"
+  | "withdrawal_request"
+  | "withdrawal_completed"
+  | "withdrawal_rejected"
+  | "platform_fee"
+  | "wallet_payment";
+
+export interface WalletTransaction {
+  id: string;
+  walletId: string;
+  userId: string;
+  orderId: string | null;
+  milestoneId: string | null;
+  type: WalletTransactionType;
+  amount: number;
+  currency: CurrencyCode;
+  description: string;
+  metadata: Record<string, unknown>;
+  createdAt: string;
+}
+
+export interface WithdrawalRequest {
+  id: string;
+  walletId: string;
+  userId: string;
+  amount: number;
+  currency: CurrencyCode;
+  method: WithdrawalMethod;
+  destinationDetails: Record<string, string>;
+  status: WithdrawalStatus;
+  processedBy: string | null;
+  adminNotes: string | null;
+  processedAt: string | null;
+  createdAt: string;
+  updatedAt: string;
+  user?: {
+    id: string;
+    fullName: string | null;
+    avatarUrl: string | null;
+  } | null;
+}
+
+// ============================================================
+// Disputas y Mediación
+// ============================================================
 
 export type DisputeStatus = "open" | "under_review" | "resolved" | "cancelled";
 export type DisputeDecision = "no_liberar" | "liberar_completo" | "liberar_parcial";
@@ -266,10 +634,12 @@ export type DisputeReason =
 export interface Dispute {
   id: string;
   orderId: string;
+  milestoneId?: string | null;
   initiatorId: string;
   respondentId: string;
   reason: string;
   description: string;
+  evidenceAttachments?: MessageAttachment[];
   status: DisputeStatus;
   createdAt: string;
   updatedAt: string;
@@ -297,6 +667,10 @@ export interface DisputeResolution {
   decision: DisputeDecision;
   freelancerPercentage: number;
   resolutionNotes: string;
+  refundDestination?: DisputeRefundDestination;
+  clientRefundAmount?: number;
+  freelancerPayoutAmount?: number;
+  platformRetainedFee?: number;
   createdAt: string;
   resolver?: {
     id: string;
@@ -310,6 +684,9 @@ export interface DisputeWithDetails extends Dispute {
     id: string;
     title: string;
     price: number;
+    subtotal?: number | null;
+    clientFee?: number | null;
+    currency?: CurrencyCode;
     status: string;
     clientId?: string;
     freelancerId?: string;
@@ -330,25 +707,34 @@ export interface DisputeWithDetails extends Dispute {
 
 export interface OpenDisputePayload {
   orderId: string;
+  milestoneId?: string | null;
   reason: string;
   description: string;
   initialMessage?: string;
+  evidenceAttachments?: MessageAttachment[];
 }
 
 // ============================================================
-// Tipos de Reputación y Reseñas (Fase 6)
+// Reputación y Reseñas Bilaterales
 // ============================================================
+
+export type ReviewerRole = "client" | "freelancer";
 
 export interface Review {
   id: string;
   orderId: string;
   clientId: string;
   freelancerId: string;
+  reviewerId?: string;
+  revieweeId?: string;
+  reviewerRole?: ReviewerRole;
   serviceId?: string | null;
   rating: number; // 1 - 5
   comment: string;
   freelancerReply?: string | null;
   freelancerRepliedAt?: string | null;
+  isPublished?: boolean;
+  publishAt?: string;
   createdAt: string;
   updatedAt: string;
 }
@@ -372,7 +758,8 @@ export interface ReviewWithDetails extends Review {
   order?: {
     id: string;
     title: string;
-    price: number;
+    price: number | null;
+    currency?: CurrencyCode;
     completedAt?: string | null;
   } | null;
 }
@@ -381,6 +768,7 @@ export interface CreateReviewPayload {
   orderId: string;
   clientId: string;
   freelancerId: string;
+  reviewerRole?: ReviewerRole;
   serviceId?: string | null;
   rating: number;
   comment: string;
@@ -399,7 +787,7 @@ export interface RatingSummary {
 }
 
 // ============================================================
-// Tipos de Mensajería y Chat en Tiempo Real (Fase 7)
+// Mensajería y Chat en Tiempo Real
 // ============================================================
 
 export interface MessageAttachment {
@@ -414,6 +802,10 @@ export interface Message {
   conversationId: string;
   senderId: string;
   content: string;
+  messageType?: "text" | "proposal" | "system";
+  proposalId?: string | null;
+  proposal?: ChatProposal | null;
+  flaggedEvasion?: boolean;
   attachments: MessageAttachment[];
   isRead: boolean;
   createdAt: string;
@@ -451,7 +843,8 @@ export interface ConversationWithDetails extends Conversation {
     id: string;
     title: string;
     status: string;
-    price: number;
+    price: number | null;
+    currency?: CurrencyCode;
   } | null;
   unreadCount?: number;
 }
@@ -460,6 +853,9 @@ export interface SendMessagePayload {
   conversationId: string;
   senderId: string;
   content: string;
+  messageType?: "text" | "proposal" | "system";
+  proposalId?: string | null;
+  flaggedEvasion?: boolean;
   attachments?: MessageAttachment[];
 }
 
@@ -469,9 +865,9 @@ export interface CreateConversationPayload {
   orderId?: string | null;
 }
 
-// ---------------------------------------------------------------------------
-// Notificaciones (Fase 8)
-// ---------------------------------------------------------------------------
+// ============================================================
+// Notificaciones
+// ============================================================
 
 export type NotificationType =
   | "order_status"
@@ -527,9 +923,9 @@ export interface SendEmailPayload {
   type?: string;
 }
 
-// ---------------------------------------------------------------------------
-// Panel de Soporte y Backoffice (Fase 9)
-// ---------------------------------------------------------------------------
+// ============================================================
+// Backoffice (Soporte y SuperAdmin)
+// ============================================================
 
 export interface AdminDashboardMetrics {
   users: {
@@ -538,12 +934,15 @@ export interface AdminDashboardMetrics {
     freelancers: number;
     support: number;
     admins: number;
+    kyc_pending?: number;
+    kyc_approved?: number;
   };
   orders: {
     total: number;
     active: number;
     completed: number;
     disputed: number;
+    open_projects?: number;
   };
   disputes: {
     open: number;
@@ -553,6 +952,11 @@ export interface AdminDashboardMetrics {
     escrow_held: number;
     escrow_released: number;
     platform_fees: number;
+    escrow_held_bob?: number;
+    escrow_held_usd?: number;
+    platform_fees_bob?: number;
+    platform_fees_usd?: number;
+    withdrawals_pending?: number;
   };
 }
 
@@ -566,6 +970,11 @@ export interface AdminUserItem {
   hourlyRate: number | null;
   ratingAvg: number;
   reviewsCount: number;
+  kycStatus?: KycStatus;
+  isVerified?: boolean;
+  isSuspended?: boolean;
+  country?: string;
+  city?: string | null;
   createdAt: string;
   roles: Role[];
 }
@@ -576,6 +985,10 @@ export interface AdminPaymentRecord {
   orderTitle?: string;
   clientName?: string;
   freelancerName?: string;
+  currency?: CurrencyCode;
+  subtotal?: number;
+  clientFee?: number;
+  freelancerFee?: number;
   grossAmount: number;
   platformFee: number;
   netAmount: number;
@@ -589,6 +1002,3 @@ export interface UpdateUserRolePayload {
   role: Role;
   active: boolean;
 }
-
-
-

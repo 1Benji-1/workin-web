@@ -2,7 +2,7 @@ import React, { useState, useEffect, useCallback } from "react";
 import { AdminLayout } from "./AdminLayout";
 import { DisputeMediationModal } from "./DisputeMediationModal";
 import { getAdminDisputesQueue } from "@freelance/api";
-import { formatCurrency } from "@freelance/core";
+import { formatCurrency, getDisputeReasonLabel } from "@freelance/core";
 import { supabase } from "../../shared/lib/supabaseClient";
 import type { DisputeWithDetails } from "@freelance/types";
 import { Badge, Button } from "@freelance/ui";
@@ -115,7 +115,7 @@ export function DisputesQueue() {
               <thead>
                 <tr className="bg-slate-50/80 border-b border-slate-200 text-[11px] font-bold text-slate-500 uppercase tracking-wider">
                   <th className="py-3.5 px-4">Orden / Caso</th>
-                  <th className="py-3.5 px-4">Monto en Escrow</th>
+                  <th className="py-3.5 px-4">Monto resguardado</th>
                   <th className="py-3.5 px-4">Partes</th>
                   <th className="py-3.5 px-4">Motivo</th>
                   <th className="py-3.5 px-4">Estado</th>
@@ -141,8 +141,8 @@ export function DisputesQueue() {
                         </span>
                       </td>
 
-                      <td className="py-3.5 px-4 font-bold text-slate-900">
-                        {formatCurrency(d.order?.price ?? 0)}
+                      <td className="py-3.5 px-4 font-bold text-slate-900 font-mono">
+                        {formatCurrency(d.order?.price ?? 0, d.order?.currency || "BOB")}
                       </td>
 
                       <td className="py-3.5 px-4">
@@ -158,7 +158,9 @@ export function DisputesQueue() {
                       </td>
 
                       <td className="py-3.5 px-4 max-w-[180px]">
-                        <p className="font-medium text-slate-700 truncate">{d.reason}</p>
+                        <p className="font-medium text-slate-700 truncate">
+                          {getDisputeReasonLabel(d.reason)}
+                        </p>
                         <p className="text-[10px] text-slate-400 line-clamp-1">{d.description}</p>
                       </td>
 

@@ -4,3 +4,6 @@ export * from "./DisputeMediationModal";
 export * from "./DisputesQueue";
 export * from "./UserManagement";
 export * from "./PaymentsOverview";
+export * from "./KycApprovalQueue";
+export * from "./ContentModerationPage";
+export * from "./PlatformSettingsPage";

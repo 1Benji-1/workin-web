@@ -1,7 +1,12 @@
 import React from "react";
 import { Routes, Route } from "react-router-dom";
 import { AuthProvider } from "./shared/context/AuthContext";
+import { LocaleProvider } from "./shared/context/LocaleContext";
+import { CurrencyProvider } from "./shared/context/CurrencyContext";
 import { Navbar } from "./shared/components/Navbar";
+import { CategorySubnav } from "./shared/components/CategorySubnav";
+import { Footer } from "./shared/components/Footer";
+import { MobileBottomNav } from "./shared/components/MobileBottomNav";
 import { RoleGuard } from "./shared/guards/RoleGuard";
 import { ErrorBoundary } from "./shared/components/ErrorBoundary";
 import { NotFoundPage } from "./features/errors/NotFoundPage";
@@ -13,6 +18,12 @@ import ClientRegisterForm from "./features/auth/ClientRegisterForm";
 import FreelancerRegisterForm from "./features/auth/FreelancerRegisterForm";
 import ForgotPasswordPage from "./features/auth/ForgotPasswordPage";
 import ProfilePage from "./features/profile/ProfilePage";
+import PublicFreelancerProfilePage from "./features/profile/PublicFreelancerProfilePage";
+import OpenProjectsPage from "./features/projects/OpenProjectsPage";
+import CreateProjectPage from "./features/projects/CreateProjectPage";
+import ProjectDetailPage from "./features/projects/ProjectDetailPage";
+import FavoritesPage from "./features/favorites/FavoritesPage";
+import WalletPage from "./features/wallet/WalletPage";
 import CategoryPage from "./features/categories/CategoryPage";
 import ServiceDetail from "./features/services/ServiceDetail";
 import ServiceForm from "./features/services/ServiceForm";
@@ -25,20 +36,27 @@ import DisputesQueuePage from "./features/disputes/DisputesQueuePage";
 import MessagesPage from "./features/messaging/MessagesPage";
 import { NotificationsPage } from "./features/notifications";
 import { SupportGuard } from "./shared/guards/SupportGuard";
+import { SuperAdminGuard } from "./shared/guards/SuperAdminGuard";
 import {
   AdminDashboard,
   DisputesQueue,
   UserManagement,
   PaymentsOverview,
+  KycApprovalQueue,
+  ContentModerationPage,
+  PlatformSettingsPage,
 } from "./features/admin";
 
 export default function App() {
   return (
     <ErrorBoundary>
-      <AuthProvider>
-        <div className="min-h-screen bg-slate-50 flex flex-col font-sans">
-          <Navbar />
-          <div className="flex-1">
+      <LocaleProvider>
+        <CurrencyProvider>
+          <AuthProvider>
+            <div className="min-h-screen bg-[#F8FAFC] flex flex-col font-sans text-slate-900 pb-16 lg:pb-0">
+              <Navbar />
+              <CategorySubnav />
+              <div className="flex-1">
           <Routes>
             {/* Rutas Públicas */}
             <Route path="/" element={<HomePage />} />
@@ -48,10 +66,39 @@ export default function App() {
             <Route path="/register/freelancer" element={<FreelancerRegisterForm />} />
             <Route path="/forgot-password" element={<ForgotPasswordPage />} />
 
-            {/* Marketplace: Categorías y Detalle de Servicio */}
+            {/* Marketplace: Categorías, Servicios, Proyectos Abiertos y Perfil Público */}
             <Route path="/categories" element={<CategoryPage />} />
             <Route path="/categories/:slug" element={<CategoryPage />} />
             <Route path="/services/:id" element={<ServiceDetail />} />
+            <Route path="/freelancers/:id" element={<PublicFreelancerProfilePage />} />
+            <Route path="/projects" element={<OpenProjectsPage />} />
+            <Route path="/projects/:id" element={<ProjectDetailPage />} />
+
+            {/* Publicar Proyecto Abierto y Favoritos (autenticado) */}
+            <Route
+              path="/projects/new"
+              element={
+                <RoleGuard allowedRoles={["cliente", "freelancer", "admin", "soporte"]}>
+                  <CreateProjectPage />
+                </RoleGuard>
+              }
+            />
+            <Route
+              path="/favorites"
+              element={
+                <RoleGuard allowedRoles={["cliente", "freelancer", "admin", "soporte"]}>
+                  <FavoritesPage />
+                </RoleGuard>
+              }
+            />
+            <Route
+              path="/wallet"
+              element={
+                <RoleGuard allowedRoles={["cliente", "freelancer", "admin", "soporte"]}>
+                  <WalletPage />
+                </RoleGuard>
+              }
+            />
 
             {/* Rutas protegidas para usuarios autenticados */}
             <Route
@@ -159,12 +206,20 @@ export default function App() {
               }
             />
 
-            {/* Panel de Soporte y Backoffice (Fase 9) */}
+            {/* Panel de Soporte y Backoffice (Separación estricta Soporte vs SuperAdmin) */}
             <Route
               path="/admin"
               element={
                 <SupportGuard>
                   <AdminDashboard />
+                </SupportGuard>
+              }
+            />
+            <Route
+              path="/admin/kyc"
+              element={
+                <SupportGuard>
+                  <KycApprovalQueue />
                 </SupportGuard>
               }
             />
@@ -177,10 +232,10 @@ export default function App() {
               }
             />
             <Route
-              path="/admin/users"
+              path="/admin/moderation"
               element={
                 <SupportGuard>
-                  <UserManagement />
+                  <ContentModerationPage />
                 </SupportGuard>
               }
             />
@@ -192,13 +247,33 @@ export default function App() {
                 </SupportGuard>
               }
             />
+            <Route
+              path="/admin/users"
+              element={
+                <SuperAdminGuard>
+                  <UserManagement />
+                </SuperAdminGuard>
+              }
+            />
+            <Route
+              path="/admin/settings"
+              element={
+                <SuperAdminGuard>
+                  <PlatformSettingsPage />
+                </SuperAdminGuard>
+              }
+            />
 
             {/* Fallback 404 */}
             <Route path="*" element={<NotFoundPage />} />
           </Routes>
-        </div>
-      </div>
-    </AuthProvider>
+            </div>
+            <Footer />
+            <MobileBottomNav />
+          </div>
+          </AuthProvider>
+        </CurrencyProvider>
+      </LocaleProvider>
     </ErrorBoundary>
   );
 }

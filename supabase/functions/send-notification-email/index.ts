@@ -83,13 +83,13 @@ serve(async (req: Request) => {
     body { margin: 0; padding: 0; background-color: #f8fafc; font-family: -apple-system, BlinkMacSystemFont, 'Segoe UI', Roboto, Helvetica, Arial, sans-serif; }
     .container { max-width: 600px; margin: 30px auto; background: #ffffff; border-radius: 12px; border: 1px solid #e2e8f0; overflow: hidden; box-shadow: 0 4px 6px -1px rgba(0, 0, 0, 0.05); }
     .header { background: #0f172a; padding: 24px; text-align: center; }
-    .logo { color: #f59e0b; font-size: 24px; font-weight: 800; letter-spacing: -0.5px; text-decoration: none; }
+    .logo { color: #34d399; font-size: 24px; font-weight: 800; letter-spacing: -0.5px; text-decoration: none; }
     .content { padding: 32px 24px; color: #334155; }
     .greeting { font-size: 18px; font-weight: 600; color: #0f172a; margin-bottom: 16px; }
     .title { font-size: 20px; font-weight: 700; color: #0f172a; margin-bottom: 12px; }
     .text { font-size: 15px; line-height: 1.6; color: #475569; margin-bottom: 28px; }
     .btn-container { text-align: center; margin: 30px 0; }
-    .btn { background: #f59e0b; color: #0f172a; padding: 14px 28px; font-weight: 700; font-size: 14px; text-decoration: none; border-radius: 8px; display: inline-block; box-shadow: 0 2px 4px rgba(0,0,0,0.1); }
+    .btn { background: #059669; color: #ffffff; padding: 14px 28px; font-weight: 700; font-size: 14px; text-decoration: none; border-radius: 10px; display: inline-block; box-shadow: 0 2px 4px rgba(0,0,0,0.1); }
     .footer { background: #f1f5f9; padding: 20px; text-align: center; font-size: 12px; color: #64748b; border-top: 1px solid #e2e8f0; }
   </style>
 </head>

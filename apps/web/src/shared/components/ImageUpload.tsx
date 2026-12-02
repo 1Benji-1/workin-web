@@ -47,7 +47,7 @@ export function ImageUpload({
       } else if (res.url) {
         onChange(res.url);
       }
-    } catch (err) {
+    } catch {
       setError("No se pudo procesar la imagen seleccionada.");
     } finally {
       setUploading(false);

@@ -2,6 +2,8 @@ import type { SupabaseClient } from "@supabase/supabase-js";
 import type {
   Database,
   Role,
+  CurrencyCode,
+  KycStatus,
   AdminDashboardMetrics,
   AdminUserItem,
   AdminPaymentRecord,
@@ -10,9 +12,6 @@ import type {
 } from "@freelance/types";
 import { resolveOrderDispute } from "./disputes.api";
 
-/**
- * Consulta las métricas globales del Backoffice administrativo en tiempo real.
- */
 export async function getAdminDashboardMetrics(
   supabase: SupabaseClient<Database>
 ): Promise<{ data: AdminDashboardMetrics | null; error: Error | null }> {
@@ -32,15 +31,13 @@ export async function getAdminDashboardMetrics(
   }
 }
 
-/**
- * Consulta la cola completa de disputas de la plataforma para mediación.
- */
 export async function getAdminDisputesQueue(
   supabase: SupabaseClient<Database>,
   statusFilter?: string
 ): Promise<{ data: DisputeWithDetails[] | null; error: Error | null }> {
   try {
-    let query = supabase
+    // eslint-disable-next-line @typescript-eslint/no-explicit-any
+    let query = (supabase as any)
       .from("disputes")
       .select(`
         id,
@@ -56,6 +53,9 @@ export async function getAdminDisputesQueue(
           id,
           title,
           price,
+          subtotal,
+          client_fee,
+          currency,
           status,
           client_id,
           freelancer_id,
@@ -74,7 +74,7 @@ export async function getAdminDisputesQueue(
     const { data, error } = await query;
     if (error) throw error;
 
-    // Formatear los joins
+    // eslint-disable-next-line @typescript-eslint/no-explicit-any
     const formatted: DisputeWithDetails[] = (data || []).map((row: any) => {
       const order = Array.isArray(row.order) ? row.order[0] : row.order;
       const initiator = Array.isArray(row.initiator) ? row.initiator[0] : row.initiator;
@@ -88,7 +88,7 @@ export async function getAdminDisputesQueue(
         respondentId: row.respondent_id,
         reason: row.reason,
         description: row.description,
-        status: row.status as any,
+        status: row.status,
         createdAt: row.created_at,
         updatedAt: row.updated_at,
         order: order
@@ -96,24 +96,25 @@ export async function getAdminDisputesQueue(
               id: order.id,
               title: order.title,
               price: Number(order.price) || 0,
+              subtotal:
+                order.subtotal !== null && order.subtotal !== undefined
+                  ? Number(order.subtotal)
+                  : undefined,
+              clientFee:
+                order.client_fee !== null && order.client_fee !== undefined
+                  ? Number(order.client_fee)
+                  : undefined,
+              currency: (order.currency || "BOB") as CurrencyCode,
               status: order.status,
               clientId: order.client_id,
               freelancerId: order.freelancer_id,
             }
           : undefined,
         initiator: initiator
-          ? {
-              id: initiator.id,
-              fullName: initiator.full_name,
-              avatarUrl: initiator.avatar_url,
-            }
+          ? { id: initiator.id, fullName: initiator.full_name, avatarUrl: initiator.avatar_url }
           : undefined,
         respondent: respondent
-          ? {
-              id: respondent.id,
-              fullName: respondent.full_name,
-              avatarUrl: respondent.avatar_url,
-            }
+          ? { id: respondent.id, fullName: respondent.full_name, avatarUrl: respondent.avatar_url }
           : undefined,
         resolution: resolution
           ? {
@@ -138,15 +139,13 @@ export async function getAdminDisputesQueue(
   }
 }
 
-/**
- * Consulta el listado de usuarios de la plataforma con sus roles y métricas.
- */
 export async function getAdminUsersList(
   supabase: SupabaseClient<Database>,
   searchQuery?: string
 ): Promise<{ data: AdminUserItem[] | null; error: Error | null }> {
   try {
-    let query = supabase
+    // eslint-disable-next-line @typescript-eslint/no-explicit-any
+    let query = (supabase as any)
       .from("profiles")
       .select(`
         id,
@@ -158,6 +157,11 @@ export async function getAdminUsersList(
         hourly_rate,
         rating_avg,
         reviews_count,
+        kyc_status,
+        is_verified,
+        is_suspended,
+        country,
+        city,
         created_at,
         user_roles(role, active)
       `)
@@ -170,9 +174,12 @@ export async function getAdminUsersList(
     const { data, error } = await query;
     if (error) throw error;
 
+    // eslint-disable-next-line @typescript-eslint/no-explicit-any
     const formatted: AdminUserItem[] = (data || []).map((row: any) => {
       const rolesList = (row.user_roles || [])
+        // eslint-disable-next-line @typescript-eslint/no-explicit-any
         .filter((r: any) => r.active)
+        // eslint-disable-next-line @typescript-eslint/no-explicit-any
         .map((r: any) => r.role as Role);
 
       return {
@@ -185,6 +192,11 @@ export async function getAdminUsersList(
         hourlyRate: row.hourly_rate ? Number(row.hourly_rate) : null,
         ratingAvg: Number(row.rating_avg) || 0,
         reviewsCount: Number(row.reviews_count) || 0,
+        kycStatus: (row.kyc_status || "not_submitted") as KycStatus,
+        isVerified: Boolean(row.is_verified),
+        isSuspended: Boolean(row.is_suspended),
+        country: row.country || "BO",
+        city: row.city || null,
         createdAt: row.created_at,
         roles: rolesList,
       };
@@ -199,24 +211,26 @@ export async function getAdminUsersList(
   }
 }
 
-/**
- * Consulta el listado de movimientos financieros y retenciones en Escrow.
- */
 export async function getAdminPaymentsList(
   supabase: SupabaseClient<Database>,
   statusFilter?: string
 ): Promise<{ data: AdminPaymentRecord[] | null; error: Error | null }> {
   try {
-    let query = supabase
+    // eslint-disable-next-line @typescript-eslint/no-explicit-any
+    let query = (supabase as any)
       .from("escrow_holds")
       .select(`
         id,
         order_id,
+        currency,
+        subtotal,
+        client_fee,
+        freelancer_fee,
         amount,
         platform_fee,
         net_amount,
         status,
-        held_at,
+        created_at,
         released_at,
         order:orders!escrow_holds_order_id_fkey(
           id,
@@ -225,7 +239,7 @@ export async function getAdminPaymentsList(
           freelancer:profiles!orders_freelancer_id_fkey(id, full_name)
         )
       `)
-      .order("held_at", { ascending: false });
+      .order("created_at", { ascending: false });
 
     if (statusFilter && statusFilter !== "all") {
       query = query.eq("status", statusFilter);
@@ -234,10 +248,19 @@ export async function getAdminPaymentsList(
     const { data, error } = await query;
     if (error) throw error;
 
+    // eslint-disable-next-line @typescript-eslint/no-explicit-any
     const formatted: AdminPaymentRecord[] = (data || []).map((row: any) => {
       const order = Array.isArray(row.order) ? row.order[0] : row.order;
-      const client = order?.client ? (Array.isArray(order.client) ? order.client[0] : order.client) : null;
-      const freelancer = order?.freelancer ? (Array.isArray(order.freelancer) ? order.freelancer[0] : order.freelancer) : null;
+      const client = order?.client
+        ? Array.isArray(order.client)
+          ? order.client[0]
+          : order.client
+        : null;
+      const freelancer = order?.freelancer
+        ? Array.isArray(order.freelancer)
+          ? order.freelancer[0]
+          : order.freelancer
+        : null;
 
       return {
         id: row.id,
@@ -245,11 +268,16 @@ export async function getAdminPaymentsList(
         orderTitle: order?.title || "Pedido sin título",
         clientName: client?.full_name || "Cliente",
         freelancerName: freelancer?.full_name || "Freelancer",
+        currency: (row.currency || "BOB") as CurrencyCode,
+        subtotal:
+          row.subtotal !== null && row.subtotal !== undefined ? Number(row.subtotal) : undefined,
+        clientFee: Number(row.client_fee) || 0,
+        freelancerFee: Number(row.freelancer_fee) || 0,
         grossAmount: Number(row.amount) || 0,
         platformFee: Number(row.platform_fee) || 0,
         netAmount: Number(row.net_amount) || 0,
         status: row.status,
-        heldAt: row.held_at,
+        heldAt: row.created_at,
         releasedAt: row.released_at,
       };
     });
@@ -263,19 +291,17 @@ export async function getAdminPaymentsList(
   }
 }
 
-/**
- * Permite a un administrador asignar, revocar o alternar el estado de un rol para un usuario.
- */
 export async function updateUserRoleByAdmin(
   supabase: SupabaseClient<Database>,
   payload: UpdateUserRolePayload
 ): Promise<{ success: boolean; error: Error | null }> {
   try {
-    const { error } = await supabase.rpc("admin_update_user_role" as unknown as never, {
+    // eslint-disable-next-line @typescript-eslint/no-explicit-any
+    const { error } = await (supabase as any).rpc("admin_update_user_role", {
       p_user_id: payload.userId,
       p_role: payload.role,
       p_active: payload.active,
-    } as any);
+    });
 
     if (error) throw error;
     return { success: true, error: null };
@@ -283,6 +309,165 @@ export async function updateUserRoleByAdmin(
     return {
       success: false,
       error: err instanceof Error ? err : new Error("Error al actualizar rol de usuario"),
+    };
+  }
+}
+
+export async function adminToggleUserSuspension(
+  supabase: SupabaseClient<Database>,
+  userId: string,
+  suspend: boolean
+): Promise<{ success: boolean; error: Error | null }> {
+  try {
+    // eslint-disable-next-line @typescript-eslint/no-explicit-any
+    const { error } = await (supabase as any)
+      .from("profiles")
+      .update({ is_suspended: suspend })
+      .eq("id", userId);
+    if (error) throw error;
+    return { success: true, error: null };
+  } catch (err: unknown) {
+    return {
+      success: false,
+      error: err instanceof Error ? err : new Error("Error al cambiar estado de suspensión"),
+    };
+  }
+}
+
+export interface ModerationServiceItem {
+  id: string;
+  title: string;
+  price: number;
+  currency: CurrencyCode;
+  status: string;
+  isModeratedHidden: boolean;
+  moderationReason: string | null;
+  freelancerName: string;
+  createdAt: string;
+}
+
+export interface ModerationProjectItem {
+  id: string;
+  title: string;
+  currency: CurrencyCode;
+  status: string;
+  moderationReason: string | null;
+  clientName: string;
+  createdAt: string;
+}
+
+export async function getModerationCatalog(
+  supabase: SupabaseClient<Database>
+): Promise<{
+  services: ModerationServiceItem[];
+  projects: ModerationProjectItem[];
+  error: Error | null;
+}> {
+  try {
+    // eslint-disable-next-line @typescript-eslint/no-explicit-any
+    const client = supabase as any;
+    const [srvRes, prjRes] = await Promise.all([
+      client
+        .from("services")
+        .select(`
+          id, title, price, currency, status, is_moderated_hidden, moderation_reason, created_at,
+          freelancer:profiles!services_freelancer_id_fkey(full_name)
+        `)
+        .order("created_at", { ascending: false })
+        .limit(50),
+      client
+        .from("open_projects")
+        .select(`
+          id, title, currency, status, moderation_reason, created_at,
+          client:profiles!open_projects_client_id_fkey(full_name)
+        `)
+        .order("created_at", { ascending: false })
+        .limit(50),
+    ]);
+
+    if (srvRes.error) throw srvRes.error;
+    if (prjRes.error) throw prjRes.error;
+
+    // eslint-disable-next-line @typescript-eslint/no-explicit-any
+    const services: ModerationServiceItem[] = (srvRes.data || []).map((s: any) => ({
+      id: s.id,
+      title: s.title,
+      price: Number(s.price),
+      currency: (s.currency || "BOB") as CurrencyCode,
+      status: s.status,
+      isModeratedHidden: Boolean(s.is_moderated_hidden),
+      moderationReason: s.moderation_reason || null,
+      freelancerName: (Array.isArray(s.freelancer) ? s.freelancer[0] : s.freelancer)?.full_name || "Freelancer",
+      createdAt: s.created_at,
+    }));
+
+    // eslint-disable-next-line @typescript-eslint/no-explicit-any
+    const projects: ModerationProjectItem[] = (prjRes.data || []).map((p: any) => ({
+      id: p.id,
+      title: p.title,
+      currency: (p.currency || "BOB") as CurrencyCode,
+      status: p.status,
+      moderationReason: p.moderation_reason || null,
+      clientName: (Array.isArray(p.client) ? p.client[0] : p.client)?.full_name || "Cliente",
+      createdAt: p.created_at,
+    }));
+
+    return { services, projects, error: null };
+  } catch (err: unknown) {
+    return {
+      services: [],
+      projects: [],
+      error: err instanceof Error ? err : new Error("Error al cargar catálogo de moderación"),
+    };
+  }
+}
+
+export async function moderateServiceBySupport(
+  supabase: SupabaseClient<Database>,
+  serviceId: string,
+  hide: boolean,
+  reason?: string
+): Promise<{ success: boolean; error: Error | null }> {
+  try {
+    // eslint-disable-next-line @typescript-eslint/no-explicit-any
+    const { error } = await (supabase as any)
+      .from("services")
+      .update({
+        is_moderated_hidden: hide,
+        moderation_reason: hide ? reason || "Ocultado por Soporte WorkIn" : null,
+      })
+      .eq("id", serviceId);
+    if (error) throw error;
+    return { success: true, error: null };
+  } catch (err: unknown) {
+    return {
+      success: false,
+      error: err instanceof Error ? err : new Error("Error al moderar servicio"),
+    };
+  }
+}
+
+export async function moderateProjectBySupport(
+  supabase: SupabaseClient<Database>,
+  projectId: string,
+  hide: boolean,
+  reason?: string
+): Promise<{ success: boolean; error: Error | null }> {
+  try {
+    // eslint-disable-next-line @typescript-eslint/no-explicit-any
+    const { error } = await (supabase as any)
+      .from("open_projects")
+      .update({
+        status: hide ? "moderated_hidden" : "open",
+        moderation_reason: hide ? reason || "Ocultado por Soporte WorkIn" : null,
+      })
+      .eq("id", projectId);
+    if (error) throw error;
+    return { success: true, error: null };
+  } catch (err: unknown) {
+    return {
+      success: false,
+      error: err instanceof Error ? err : new Error("Error al moderar proyecto"),
     };
   }
 }

@@ -1,14 +1,36 @@
 import React, { useEffect, useState } from "react";
+import { Link, useSearchParams } from "react-router-dom";
 import { useAuth } from "../../shared/context/AuthContext";
-import { Card, Button, Badge } from "@freelance/ui";
+import { Button, Badge } from "@freelance/ui";
 import { DashboardLayout } from "../../shared/components/DashboardLayout";
 import { ProfileForm, type ProfileFormData } from "./ProfileForm";
+import { KycVerificationCard } from "./KycVerificationCard";
 import { useReviews } from "../../hooks/useReviews";
 import { RatingSummaryCard, ReviewsList } from "../reviews";
 
+type ProfileTab = "general" | "kyc" | "reputation";
+
 export default function ProfilePage() {
-  const { user, profile, roles, updateProfileData, toggleRole, isLoading } = useAuth();
+  const { user, profile, roles, isKycApproved, updateProfileData, toggleRole, isLoading } = useAuth();
+  const [searchParams, setSearchParams] = useSearchParams();
   const isFreelancer = roles.includes("freelancer");
+
+  const initialTab = (searchParams.get("tab") as ProfileTab) || "general";
+  const [activeTab, setActiveTab] = useState<ProfileTab>(
+    ["general", "kyc", "reputation"].includes(initialTab) ? initialTab : "general"
+  );
+
+  useEffect(() => {
+    const paramTab = searchParams.get("tab") as ProfileTab | null;
+    if (paramTab && ["general", "kyc", "reputation"].includes(paramTab)) {
+      setActiveTab(paramTab);
+    }
+  }, [searchParams]);
+
+  const handleTabChange = (tab: ProfileTab) => {
+    setActiveTab(tab);
+    setSearchParams({ tab });
+  };
 
   const {
     reviews,
@@ -23,11 +45,17 @@ export default function ProfilePage() {
   const [formData, setFormData] = useState<ProfileFormData>({
     fullName: "",
     phone: "",
-    phoneVerified: false,
     avatarUrl: "",
+    country: "BO",
+    city: "",
     headline: "",
     bio: "",
     hourlyRate: "",
+    education: "",
+    languages: ["es"],
+    availability: "available",
+    responseTimeHours: "2",
+    solanaWalletAddress: "",
     skills: [],
     portfolio: [],
   });
@@ -41,11 +69,17 @@ export default function ProfilePage() {
       setFormData({
         fullName: profile.fullName || "",
         phone: profile.phone || "",
-        phoneVerified: profile.phoneVerified || false,
         avatarUrl: profile.avatarUrl || "",
+        country: profile.country || "BO",
+        city: profile.city || "",
         headline: profile.headline || "",
         bio: profile.bio || "",
         hourlyRate: profile.hourlyRate ? String(profile.hourlyRate) : "",
+        education: profile.education || "",
+        languages: profile.languages?.length ? profile.languages : ["es"],
+        availability: profile.availability || "available",
+        responseTimeHours: String(profile.responseTimeHours || 2),
+        solanaWalletAddress: profile.solanaWalletAddress || "",
         skills: profile.skills || [],
         portfolio: profile.portfolio || [],
       });
@@ -72,11 +106,19 @@ export default function ProfilePage() {
     const { error } = await updateProfileData({
       fullName: formData.fullName,
       phone: formData.phone,
-      phoneVerified: formData.phoneVerified,
       avatarUrl: formData.avatarUrl,
+      country: formData.country,
+      city: formData.city || null,
       headline: formData.headline,
       bio: formData.bio,
       hourlyRate: formData.hourlyRate ? parseFloat(formData.hourlyRate) : null,
+      education: formData.education || null,
+      languages: formData.languages,
+      availability: formData.availability,
+      responseTimeHours: formData.responseTimeHours
+        ? Math.max(1, parseInt(formData.responseTimeHours, 10))
+        : 2,
+      solanaWalletAddress: formData.solanaWalletAddress || null,
       skills: formData.skills,
       portfolio: formData.portfolio,
     });
@@ -90,31 +132,43 @@ export default function ProfilePage() {
     }
   };
 
-  const handleToggleFreelancerRole = async () => {
+  const handleActivateFreelancer = async () => {
     setRoleUpdating(true);
     setFeedback(null);
-
-    const nextState = !isFreelancer;
-    const { error } = await toggleRole("freelancer", nextState);
+    const { error } = await toggleRole("freelancer", true);
     setRoleUpdating(false);
-
     if (error) {
-      setFeedback({ type: "error", text: `Error al cambiar rol: ${error}` });
+      setFeedback({ type: "error", text: `Error al activar modo freelancer: ${error}` });
     } else {
       setFeedback({
         type: "success",
-        text: nextState
-          ? "¡Rol de Freelancer activado! Ahora puedes configurar tus servicios y acceder al panel."
-          : "Rol de Freelancer desactivado temporalmente.",
+        text: "¡Modo Freelancer habilitado! Completa tu verificación de identidad para publicar servicios.",
       });
-      setTimeout(() => setFeedback(null), 4000);
+      handleTabChange("kyc");
     }
   };
 
+  const kycBadge = isKycApproved
+    ? { variant: "emerald" as const, label: "✓ Identidad verificada" }
+    : profile?.kycStatus === "pending"
+    ? { variant: "warning" as const, label: "En revisión" }
+    : profile?.kycStatus === "rejected"
+    ? { variant: "danger" as const, label: "Con observaciones" }
+    : { variant: "neutral" as const, label: "Pendiente" };
+
   return (
     <DashboardLayout
-      title="Mi Perfil & Ajustes"
-      subtitle="Configura tus datos personales, de contacto y tu perfil profesional para el marketplace."
+      title="Perfil e identidad"
+      subtitle="Gestiona tus datos, tu perfil público profesional, verificación de identidad y reputación."
+      actions={
+        user ? (
+          <Link to={`/freelancers/${user.id}`}>
+            <Button variant="outline" size="sm">
+              Ver Perfil Público →
+            </Button>
+          </Link>
+        ) : undefined
+      }
     >
       <div className="space-y-6">
         {feedback && (
@@ -129,81 +183,123 @@ export default function ProfilePage() {
           </div>
         )}
 
-        {/* Banner de Estado de Roles - Estilizado con paleta NexaVerse */}
-        <div className="p-6 rounded-2xl bg-white border border-slate-200/80 shadow-2xs flex flex-col sm:flex-row sm:items-center justify-between gap-4">
-          <div>
-            <div className="flex items-center gap-2 mb-1.5">
-              <span className="text-xs font-bold uppercase tracking-wider text-[#40798C]">
-                Tipo de Cuenta
-              </span>
-              <Badge variant={isFreelancer ? "accent" : "neutral"} size="sm">
-                {isFreelancer ? "✓ Freelancer & Cliente" : "Cliente"}
+        {/* Dual Account Status Card */}
+        <div className="p-5 sm:p-6 rounded-2xl bg-white border border-slate-200/90 shadow-2xs flex flex-col sm:flex-row sm:items-center justify-between gap-4">
+          <div className="space-y-1.5">
+            <div className="flex flex-wrap items-center gap-2">
+              <Badge variant="primary" size="sm">
+                {isFreelancer ? "Cliente + Freelancer" : "Modo Cliente"}
               </Badge>
+              {isFreelancer && (
+                <Badge variant={kycBadge.variant} size="sm" dot>
+                  {kycBadge.label}
+                </Badge>
+              )}
             </div>
-            <h2 className="text-lg font-bold text-[#1F363D]">
-              {isFreelancer ? "Cuenta con Perfil Freelancer Activo" : "Cuenta en Modo Cliente"}
-            </h2>
-            <p className="text-xs text-slate-500 mt-1 max-w-lg">
+            <h2 className="text-base sm:text-lg font-bold text-slate-900">
               {isFreelancer
-                ? "Tienes habilitado el panel de trabajo para publicar servicios, recibir solicitudes de contratación y generar ingresos."
-                : "Actualmente puedes buscar, contratar y pagar servicios. Si deseas ofrecer tus habilidades y trabajar, activa tu rol de freelancer."}
+                ? "Cuenta dual activa: contrata y ofrece servicios con una sola cuenta"
+                : "Usa el selector lateral para cambiar de modo o activa tu perfil Freelancer"}
+            </h2>
+            <p className="text-xs text-slate-500 max-w-2xl">
+              {isFreelancer
+                ? isKycApproved
+                  ? "Tu identidad está verificada. Puedes publicar servicios, postular a encargos abiertos y cobrar con pago protegido."
+                  : "Completa la pestaña Verificación de identidad para desbloquear la publicación de servicios y postulaciones a encargos."
+                : "Puedes contratar con pago protegido o habilitar tu perfil Freelancer en un clic para ofrecer tus propios servicios digitales."}
             </p>
           </div>
 
-          <Button
-            variant={isFreelancer ? "outline" : "primary"}
-            size="sm"
-            onClick={handleToggleFreelancerRole}
-            disabled={roleUpdating}
-            className="self-start sm:self-center shrink-0 font-bold"
-          >
-            {roleUpdating
-              ? "Actualizando..."
-              : isFreelancer
-              ? "Desactivar modo Freelancer"
-              : "🚀 Activar como Freelancer"}
-          </Button>
+          {!isFreelancer && (
+            <Button
+              variant="emerald"
+              size="sm"
+              onClick={handleActivateFreelancer}
+              loading={roleUpdating}
+              className="shrink-0"
+            >
+              Activar Perfil Freelancer
+            </Button>
+          )}
         </div>
 
-        {/* Formulario Modular de Perfil */}
-        <ProfileForm
-          data={formData}
-          email={user?.email}
-          isFreelancer={isFreelancer}
-          saving={saving}
-          onChange={handleFormDataChange}
-          onSubmit={handleSaveProfile}
-        />
+        {/* Navigation Tabs */}
+        <div className="flex items-center gap-1 border-b border-slate-200 overflow-x-auto">
+          <button
+            type="button"
+            onClick={() => handleTabChange("general")}
+            className={`px-4 py-2.5 text-sm font-semibold border-b-2 transition-colors whitespace-nowrap ${
+              activeTab === "general"
+                ? "border-slate-900 text-slate-900"
+                : "border-transparent text-slate-500 hover:text-slate-800"
+            }`}
+          >
+            Perfil General & Profesional
+          </button>
 
-        {/* Sección de Reputación y Reseñas para Freelancers */}
-        {isFreelancer && (
-          <div className="space-y-6 pt-6 border-t border-slate-200/80">
-            <div>
-              <h2 className="text-lg font-bold text-[#1F363D]">
-                Reputación y Calificaciones Recibidas
-              </h2>
-              <p className="text-xs text-slate-500 mt-0.5">
-                Testimonios reales y puntuaciones acumuladas en tus trabajos completados en WorkIn.
-              </p>
-            </div>
+          <button
+            type="button"
+            onClick={() => handleTabChange("kyc")}
+            className={`px-4 py-2.5 text-sm font-semibold border-b-2 transition-colors whitespace-nowrap flex items-center gap-2 ${
+              activeTab === "kyc"
+                ? "border-emerald-600 text-emerald-700"
+                : "border-transparent text-slate-500 hover:text-slate-800"
+            }`}
+          >
+            <span>Verificación de identidad</span>
+            <span
+              className={`h-2 w-2 rounded-full ${
+                isKycApproved
+                  ? "bg-emerald-500"
+                  : profile?.kycStatus === "pending"
+                  ? "bg-amber-500"
+                  : "bg-slate-300"
+              }`}
+            />
+          </button>
 
+          {isFreelancer && (
+            <button
+              type="button"
+              onClick={() => handleTabChange("reputation")}
+              className={`px-4 py-2.5 text-sm font-semibold border-b-2 transition-colors whitespace-nowrap ${
+                activeTab === "reputation"
+                  ? "border-slate-900 text-slate-900"
+                  : "border-transparent text-slate-500 hover:text-slate-800"
+              }`}
+            >
+              Reputación ({summary.count})
+            </button>
+          )}
+        </div>
+
+        {/* Tab Content */}
+        {activeTab === "general" && (
+          <ProfileForm
+            data={formData}
+            email={user?.email}
+            isFreelancer={isFreelancer}
+            saving={saving}
+            onChange={handleFormDataChange}
+            onSubmit={handleSaveProfile}
+          />
+        )}
+
+        {activeTab === "kyc" && <KycVerificationCard />}
+
+        {activeTab === "reputation" && isFreelancer && (
+          <div className="space-y-6">
             <RatingSummaryCard
               summary={summary}
               title="Resumen de tu Reputación Profesional"
             />
-
-            <div className="space-y-3">
-              <h3 className="text-base font-bold text-[#1F363D] flex items-center gap-2">
-                <span>💬</span> Reseñas de Clientes ({summary.count})
-              </h3>
-              <ReviewsList
-                reviews={reviews}
-                loading={reviewsLoading}
-                currentUserId={user?.id}
-                onReplySuccess={handleReplyAdded}
-                emptyMessage="Aún no has recibido reseñas. Completa órdenes para construir tu historial y reputación profesional."
-              />
-            </div>
+            <ReviewsList
+              reviews={reviews}
+              loading={reviewsLoading}
+              currentUserId={user?.id}
+              onReplySuccess={handleReplyAdded}
+              emptyMessage="Aún no has recibido reseñas. Completa pedidos en WorkIn para construir tu reputación verificada."
+            />
           </div>
         )}
       </div>

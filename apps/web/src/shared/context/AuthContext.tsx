@@ -1,8 +1,17 @@
 import React, { createContext, useContext, useEffect, useState, useCallback } from "react";
 import type { User, Session } from "@supabase/supabase-js";
-import type { Role, UserProfile, PortfolioItem } from "@freelance/types";
+import type {
+  Role,
+  UserProfile,
+  PortfolioItem,
+  AvailabilityStatus,
+  KycStatus,
+  AppLocale,
+  CurrencyCode,
+} from "@freelance/types";
 import {
   signInWithPassword,
+  signInWithGoogle,
   signUpWithPassword,
   signOutUser,
   resetPasswordForEmail,
@@ -14,15 +23,21 @@ import {
 } from "@freelance/api";
 import { supabase } from "../lib/supabaseClient";
 
+export type ActiveMode = "cliente" | "freelancer";
+
 interface AuthContextType {
   user: User | null;
   session: Session | null;
   profile: UserProfile | null;
   roles: Role[];
   primaryRole: Role | null;
+  activeMode: ActiveMode;
+  isKycApproved: boolean;
   isLoading: boolean;
   hasRole: (role: Role) => boolean;
+  switchActiveMode: (mode: ActiveMode) => Promise<{ error: string | null }>;
   login: (email: string, password: string) => Promise<{ error: string | null; roles?: Role[] }>;
+  loginWithGoogle: () => Promise<{ error: string | null }>;
   register: (
     email: string,
     password: string,
@@ -38,22 +53,30 @@ interface AuthContextType {
   refreshProfile: () => Promise<void>;
 }
 
+const ACTIVE_MODE_KEY = "workin_active_mode";
+
 const AuthContext = createContext<AuthContextType | undefined>(undefined);
+
+function getStoredMode(): ActiveMode | null {
+  if (typeof window === "undefined") return null;
+  const v = window.localStorage.getItem(ACTIVE_MODE_KEY);
+  return v === "cliente" || v === "freelancer" ? v : null;
+}
 
 export function AuthProvider({ children }: { children: React.ReactNode }) {
   const [user, setUser] = useState<User | null>(null);
   const [session, setSession] = useState<Session | null>(null);
   const [profile, setProfile] = useState<UserProfile | null>(null);
   const [roles, setRoles] = useState<Role[]>([]);
+  const [activeMode, setActiveModeState] = useState<ActiveMode>(() => getStoredMode() || "cliente");
   const [isLoading, setIsLoading] = useState(true);
 
   const fetchUserData = useCallback(async (currentUserId: string) => {
     try {
-      // 1. Obtener perfil
-      const { data: profileRow } = await getProfileById(supabase, currentUserId);
-
-      // 2. Obtener roles
-      const { data: roleRows } = await getUserRoles(supabase, currentUserId);
+      const [{ data: profileRow }, { data: roleRows }] = await Promise.all([
+        getProfileById(supabase, currentUserId),
+        getUserRoles(supabase, currentUserId),
+      ]);
 
       const activeRoles = (roleRows || [])
         .filter((r) => r.active)
@@ -61,23 +84,49 @@ export function AuthProvider({ children }: { children: React.ReactNode }) {
 
       setRoles(activeRoles);
 
+      // Sincronizar modo activo respetando roles habilitados
+      const stored = getStoredMode();
+      if (stored && activeRoles.includes(stored)) {
+        setActiveModeState(stored);
+      } else if (activeRoles.includes("freelancer") && !activeRoles.includes("cliente")) {
+        setActiveModeState("freelancer");
+      } else {
+        setActiveModeState("cliente");
+      }
+
       if (profileRow) {
+        // eslint-disable-next-line @typescript-eslint/no-explicit-any
+        const raw = profileRow as any;
         setProfile({
-          id: profileRow.id,
-          fullName: profileRow.full_name,
-          avatarUrl: profileRow.avatar_url,
-          phone: profileRow.phone,
-          phoneVerified: profileRow.phone_verified,
-          headline: profileRow.headline,
-          bio: profileRow.bio,
-          hourlyRate: profileRow.hourly_rate ? Number(profileRow.hourly_rate) : null,
-          skills: profileRow.skills || [],
-          portfolio: (Array.isArray(profileRow.portfolio)
-            ? profileRow.portfolio
-            : []) as unknown as PortfolioItem[],
+          id: raw.id,
+          fullName: raw.full_name,
+          avatarUrl: raw.avatar_url,
+          phone: raw.phone,
+          phoneVerified: Boolean(raw.phone_verified),
+          headline: raw.headline,
+          bio: raw.bio,
+          hourlyRate: raw.hourly_rate ? Number(raw.hourly_rate) : null,
+          skills: raw.skills || [],
+          portfolio: (Array.isArray(raw.portfolio) ? raw.portfolio : []) as PortfolioItem[],
           roles: activeRoles,
-          createdAt: profileRow.created_at,
-          updatedAt: profileRow.updated_at,
+          ratingAvg: raw.rating_avg !== undefined ? Number(raw.rating_avg) : 0,
+          reviewsCount: raw.reviews_count !== undefined ? Number(raw.reviews_count) : 0,
+          country: raw.country || "BO",
+          city: raw.city || null,
+          languages: Array.isArray(raw.languages) && raw.languages.length > 0 ? raw.languages : ["es"],
+          education: raw.education || null,
+          availability: (raw.availability || "available") as AvailabilityStatus,
+          responseTimeHours: raw.response_time_hours ? Number(raw.response_time_hours) : 2,
+          kycStatus: (raw.kyc_status || "not_submitted") as KycStatus,
+          isVerified: Boolean(raw.is_verified),
+          isSuspended: Boolean(raw.is_suspended),
+          clientRatingAvg: raw.client_rating_avg !== undefined ? Number(raw.client_rating_avg) : 0,
+          clientReviewsCount: raw.client_reviews_count !== undefined ? Number(raw.client_reviews_count) : 0,
+          preferredLanguage: (raw.preferred_language || "es") as AppLocale,
+          preferredCurrency: (raw.preferred_currency || "BOB") as CurrencyCode,
+          solanaWalletAddress: raw.solana_wallet_address || null,
+          createdAt: raw.created_at,
+          updatedAt: raw.updated_at,
         });
       }
     } catch (err) {
@@ -86,7 +135,6 @@ export function AuthProvider({ children }: { children: React.ReactNode }) {
   }, []);
 
   useEffect(() => {
-    // Sesión inicial
     supabase.auth.getSession().then(({ data: { session: currentSession } }) => {
       setSession(currentSession);
       setUser(currentSession?.user ?? null);
@@ -97,7 +145,6 @@ export function AuthProvider({ children }: { children: React.ReactNode }) {
       }
     });
 
-    // Escuchar cambios de sesión
     const {
       data: { subscription },
     } = supabase.auth.onAuthStateChange(async (_event, newSession) => {
@@ -117,31 +164,54 @@ export function AuthProvider({ children }: { children: React.ReactNode }) {
     };
   }, [fetchUserData]);
 
-  const hasRole = useCallback(
-    (role: Role) => roles.includes(role),
-    [roles]
-  );
+  const hasRole = useCallback((role: Role) => roles.includes(role), [roles]);
 
-  const primaryRole: Role | null = roles.includes("freelancer")
-    ? "freelancer"
-    : roles.includes("cliente")
-    ? "cliente"
-    : null;
+  // primaryRole ahora refleja el modo activo actual para mantener compatibilidad con componentes existentes
+  const primaryRole: Role | null =
+    roles.includes(activeMode)
+      ? activeMode
+      : roles.includes("freelancer")
+      ? "freelancer"
+      : roles.includes("cliente")
+      ? "cliente"
+      : null;
 
-  const setSingleRoleForUser = async (userId: string, targetRole: Role) => {
+  const isKycApproved = Boolean(profile?.kycStatus === "approved" && profile?.isVerified);
+
+  /**
+   * Activa un rol en BD manteniendo simultáneos ambos roles (cliente + freelancer).
+   */
+  const ensureRoleActive = async (userId: string, targetRole: ActiveMode) => {
     const { data: existingRoles } = await getUserRoles(supabase, userId);
-    const rolesToDeactivate = (existingRoles || []).filter(
-      (r) => r.role !== targetRole && (r.role === "cliente" || r.role === "freelancer") && r.active
-    );
-    for (const r of rolesToDeactivate) {
-      await setUserRoleActive(supabase, userId, r.role as Role, false);
-    }
-
-    const exists = existingRoles?.some((r) => r.role === targetRole);
-    if (exists) {
-      await setUserRoleActive(supabase, userId, targetRole, true);
+    const existing = existingRoles?.find((r) => r.role === targetRole);
+    if (existing) {
+      if (!existing.active) {
+        await setUserRoleActive(supabase, userId, targetRole, true);
+      }
     } else {
       await addUserRole(supabase, userId, targetRole);
+    }
+  };
+
+  /**
+   * Cambia en 1 clic entre Modo Cliente y Modo Freelancer sin desactivar el otro rol.
+   */
+  const switchActiveMode = async (mode: ActiveMode): Promise<{ error: string | null }> => {
+    if (!user) return { error: "No hay sesión activa" };
+    try {
+      if (!roles.includes(mode)) {
+        await ensureRoleActive(user.id, mode);
+        await fetchUserData(user.id);
+      }
+      setActiveModeState(mode);
+      try {
+        window.localStorage.setItem(ACTIVE_MODE_KEY, mode);
+      } catch {
+        // ignore storage errors
+      }
+      return { error: null };
+    } catch (err: unknown) {
+      return { error: err instanceof Error ? err.message : "Error al cambiar de modo" };
     }
   };
 
@@ -160,6 +230,12 @@ export function AuthProvider({ children }: { children: React.ReactNode }) {
     }
     setIsLoading(false);
     return { error: null, roles: userRoles };
+  };
+
+  const loginWithGoogle = async () => {
+    const { error } = await signInWithGoogle(supabase);
+    if (error) return { error: error.message };
+    return { error: null };
   };
 
   const register = async (
@@ -181,14 +257,18 @@ export function AuthProvider({ children }: { children: React.ReactNode }) {
     }
 
     if (data.user) {
-      // El trigger inserta automáticamente 'cliente' activo.
-      // Si el rol elegido es 'freelancer', desactivamos 'cliente' y activamos/creamos 'freelancer'.
+      // El trigger ya crea 'cliente' activo. Si elige freelancer, activamos AMBOS roles simultáneos.
       if (role === "freelancer") {
         try {
-          await setSingleRoleForUser(data.user.id, "freelancer");
+          await ensureRoleActive(data.user.id, "freelancer");
+          setActiveModeState("freelancer");
+          window.localStorage.setItem(ACTIVE_MODE_KEY, "freelancer");
         } catch (roleErr) {
           console.error("Error asignando rol freelancer en registro:", roleErr);
         }
+      } else {
+        setActiveModeState("cliente");
+        window.localStorage.setItem(ACTIVE_MODE_KEY, "cliente");
       }
       await fetchUserData(data.user.id);
     }
@@ -226,6 +306,15 @@ export function AuthProvider({ children }: { children: React.ReactNode }) {
     if (updates.hourlyRate !== undefined) payload.hourly_rate = updates.hourlyRate;
     if (updates.skills !== undefined) payload.skills = updates.skills;
     if (updates.portfolio !== undefined) payload.portfolio = updates.portfolio;
+    if (updates.country !== undefined) payload.country = updates.country;
+    if (updates.city !== undefined) payload.city = updates.city;
+    if (updates.languages !== undefined) payload.languages = updates.languages;
+    if (updates.education !== undefined) payload.education = updates.education;
+    if (updates.availability !== undefined) payload.availability = updates.availability;
+    if (updates.responseTimeHours !== undefined) payload.response_time_hours = updates.responseTimeHours;
+    if (updates.preferredLanguage !== undefined) payload.preferred_language = updates.preferredLanguage;
+    if (updates.preferredCurrency !== undefined) payload.preferred_currency = updates.preferredCurrency;
+    if (updates.solanaWalletAddress !== undefined) payload.solana_wallet_address = updates.solanaWalletAddress;
 
     const { error } = await updateProfile(supabase, user.id, payload);
     if (error) return { error: error.message };
@@ -237,26 +326,21 @@ export function AuthProvider({ children }: { children: React.ReactNode }) {
   const toggleRole = async (role: Role, activate: boolean) => {
     const currentUserId = user?.id;
     if (!currentUserId) return { error: "No hay sesión activa" };
+    if (role !== "cliente" && role !== "freelancer") {
+      return { error: "Solo puedes gestionar los roles de Cliente o Freelancer" };
+    }
 
     try {
       if (activate) {
-        await setSingleRoleForUser(currentUserId, role);
+        await ensureRoleActive(currentUserId, role);
+        setActiveModeState(role);
+        window.localStorage.setItem(ACTIVE_MODE_KEY, role);
       } else {
         await setUserRoleActive(supabase, currentUserId, role, false);
-        // Garantizar que siempre quede un rol activo (por defecto el alternativo)
-        const fallbackRole: Role = role === "freelancer" ? "cliente" : "freelancer";
-        const { data: currentRoles } = await getUserRoles(supabase, currentUserId);
-        const hasOtherActive = currentRoles?.some(
-          (r) => (r.role === "cliente" || r.role === "freelancer") && r.active && r.role !== role
-        );
-        if (!hasOtherActive) {
-          const fallbackExists = currentRoles?.some((r) => r.role === fallbackRole);
-          if (fallbackExists) {
-            await setUserRoleActive(supabase, currentUserId, fallbackRole, true);
-          } else {
-            await addUserRole(supabase, currentUserId, fallbackRole);
-          }
-        }
+        const fallbackRole: ActiveMode = role === "freelancer" ? "cliente" : "freelancer";
+        await ensureRoleActive(currentUserId, fallbackRole);
+        setActiveModeState(fallbackRole);
+        window.localStorage.setItem(ACTIVE_MODE_KEY, fallbackRole);
       }
 
       await fetchUserData(currentUserId);
@@ -281,9 +365,13 @@ export function AuthProvider({ children }: { children: React.ReactNode }) {
         profile,
         roles,
         primaryRole,
+        activeMode,
+        isKycApproved,
         isLoading,
         hasRole,
+        switchActiveMode,
         login,
+        loginWithGoogle,
         register,
         logout,
         resetPassword,

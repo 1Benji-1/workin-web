@@ -1,19 +1,32 @@
-import React from "react";
+import React, { useEffect, useState } from "react";
 import { Link } from "react-router-dom";
+import type { OpenProject, CurrencyCode } from "@freelance/types";
+import { getOpenProjects } from "@freelance/api";
 import { useAuth } from "../../shared/context/AuthContext";
+import { useCurrency } from "../../shared/context/CurrencyContext";
 import { useOrders } from "../../hooks/useOrders";
-import { getOrderStatusMeta, formatCurrency } from "@freelance/core";
-import { Card, Badge, Button } from "@freelance/ui";
+import { getOrderStatusMeta, getOpenProjectStatusLabel } from "@freelance/core";
+import { Card, Badge, Button, StatCard } from "@freelance/ui";
 import { DashboardLayout } from "../../shared/components/DashboardLayout";
+import { supabase } from "../../shared/lib/supabaseClient";
 
 export default function ClientDashboard() {
   const { profile, user } = useAuth();
+  const { formatAmount, convert, currency } = useCurrency();
   const { orders, loading } = useOrders({ roleFilter: "as_client" });
+  const [myProjects, setMyProjects] = useState<OpenProject[]>([]);
 
-  // Métricas reales calculadas
-  const escrowHeld = orders
+  useEffect(() => {
+    if (!user) return;
+    getOpenProjects(supabase, { clientId: user.id }).then(({ data }) => setMyProjects(data));
+  }, [user]);
+
+  const escrowHeldConverted = orders
     .filter((o) => o.status === "en_progreso" || o.status === "entregado")
-    .reduce((acc, o) => acc + (o.price || 0), 0);
+    .reduce((acc, o) => {
+      const ordCur = ((o as { currency?: CurrencyCode }).currency || "BOB") as CurrencyCode;
+      return acc + convert(o.price || 0, ordCur, currency);
+    }, 0);
 
   const activeOrders = orders.filter(
     (o) =>
@@ -31,118 +44,124 @@ export default function ClientDashboard() {
   return (
     <DashboardLayout
       title="Panel de Cliente"
-      subtitle={`Bienvenido, ${profile?.fullName || user?.email || "Cliente"}. Gestiona tus contrataciones y fondos protegidos en garantía.`}
+      subtitle={`Bienvenido, ${profile?.fullName || user?.email || "Cliente"}. Gestiona tus proyectos, pedidos y pagos protegidos.`}
       actions={
-        <div className="flex flex-wrap items-center gap-2 sm:gap-2.5">
-          <Link to="/">
-            <Button size="sm" variant="primary" className="!rounded-full text-xs font-bold py-1.5 px-4 shadow-sm">
-              + Contratar Servicio
+        <div className="flex flex-wrap items-center gap-2">
+          <Link to="/projects/new">
+            <Button size="sm" variant="emerald">
+              + Publicar Proyecto
             </Button>
           </Link>
-          <Link to="/orders">
-            <Button variant="outline" size="sm" className="!rounded-full text-xs font-semibold py-1.5 px-3.5">
-              Ver Mis Pedidos ({orders.length})
+          <Link to="/categories">
+            <Button variant="outline" size="sm">
+              Explorar Servicios
             </Button>
           </Link>
         </div>
       }
     >
-      {/* ── 4 Tarjetas KPI con la Paleta WorkIn ── */}
-      <div className="grid grid-cols-1 sm:grid-cols-2 xl:grid-cols-4 gap-3.5 sm:gap-4">
-        {/* KPI 1: #40798C (Azul-Verdoso) */}
-        <div className="bg-[#40798C] text-white p-5 sm:p-6 rounded-[1.5rem] shadow-sm transition-transform hover:-translate-y-0.5 min-w-0 flex flex-col justify-between">
-          <div className="flex items-center justify-between opacity-90 text-[11px] sm:text-xs font-semibold tracking-wider">
-            <span className="truncate">FONDOS EN CUSTODIA</span>
-            <span className="text-lg flex-shrink-0">🔒</span>
-          </div>
-          <div className="mt-3 sm:mt-4">
-            <span className="text-2xl sm:text-3xl font-black tracking-tight block truncate">
-              {formatCurrency(escrowHeld)}
-            </span>
-          </div>
-          <p className="text-[11px] text-white/80 mt-2 font-medium truncate">
-            Protegido en Escrow hasta tu aprobación.
-          </p>
-        </div>
-
-        {/* KPI 2: #70A9A1 (Verde Agua) */}
-        <div className="bg-[#70A9A1] text-white p-5 sm:p-6 rounded-[1.5rem] shadow-sm transition-transform hover:-translate-y-0.5 min-w-0 flex flex-col justify-between">
-          <div className="flex items-center justify-between opacity-90 text-[11px] sm:text-xs font-semibold tracking-wider">
-            <span className="truncate">EN DESARROLLO</span>
-            <span className="text-lg flex-shrink-0">⚡</span>
-          </div>
-          <div className="mt-3 sm:mt-4 flex items-baseline gap-2">
-            <span className="text-2xl sm:text-3xl font-black tracking-tight">
-              {activeOrders.length}
-            </span>
-            <span className="text-xs font-bold text-white/80">proyectos</span>
-          </div>
-          <p className="text-[11px] text-white/80 mt-2 font-medium truncate">
-            Contratos activos o en preparación.
-          </p>
-        </div>
-
-        {/* KPI 3: #9EC1A3 (Verde Salvia) */}
-        <div className="bg-[#9EC1A3] text-[#1F363D] p-5 sm:p-6 rounded-[1.5rem] shadow-sm transition-transform hover:-translate-y-0.5 min-w-0 flex flex-col justify-between">
-          <div className="flex items-center justify-between opacity-90 text-[11px] sm:text-xs font-bold tracking-wider">
-            <span className="truncate">LISTAS PARA APROBAR</span>
-            <span className="text-lg flex-shrink-0">📦</span>
-          </div>
-          <div className="mt-3 sm:mt-4 flex items-baseline gap-2">
-            <span className="text-2xl sm:text-3xl font-black tracking-tight">
-              {deliveredOrders.length}
-            </span>
-            <span className="text-xs font-bold text-[#1F363D]/70">entregas</span>
-          </div>
-          <p className="text-[11px] text-[#1F363D]/80 mt-2 font-medium truncate">
-            Esperando tu revisión y visto bueno.
-          </p>
-        </div>
-
-        {/* KPI 4: #CFE0C3 (Menta Claro) */}
-        <div className="bg-[#CFE0C3] text-[#1F363D] p-5 sm:p-6 rounded-[1.5rem] shadow-sm transition-transform hover:-translate-y-0.5 min-w-0 flex flex-col justify-between">
-          <div className="flex items-center justify-between opacity-90 text-[11px] sm:text-xs font-bold tracking-wider">
-            <span className="truncate">COMPLETADOS</span>
-            <span className="text-lg flex-shrink-0">🎉</span>
-          </div>
-          <div className="mt-3 sm:mt-4 flex items-baseline gap-2">
-            <span className="text-2xl sm:text-3xl font-black tracking-tight">
-              {completedOrders.length}
-            </span>
-            <span className="text-xs font-bold text-[#1F363D]/70">éxitos</span>
-          </div>
-          <p className="text-[11px] text-[#1F363D]/80 mt-2 font-medium truncate">
-            Proyectos entregados satisfactoriamente.
-          </p>
-        </div>
+      {/* 4 KPI StatCards (Obsidian & Emerald Trust) */}
+      <div className="grid grid-cols-1 sm:grid-cols-2 xl:grid-cols-4 gap-4">
+        <StatCard
+          label="Pagos resguardados"
+          value={formatAmount(escrowHeldConverted, currency)}
+          subtitle={`Equivalente en ${currency}`}
+          tone="emerald"
+          icon={<span>🔒</span>}
+        />
+        <StatCard
+          label="Pedidos Activos"
+          value={activeOrders.length}
+          subtitle="En acuerdo, pago o desarrollo"
+          tone="default"
+          icon={<span>⚡</span>}
+        />
+        <StatCard
+          label="Entregas por Revisar"
+          value={deliveredOrders.length}
+          subtitle="Esperando tu aprobación (5 días)"
+          tone="amber"
+          icon={<span>📦</span>}
+        />
+        <StatCard
+          label="Completados"
+          value={completedOrders.length}
+          subtitle={`${myProjects.length} proyectos abiertos publicados`}
+          tone="indigo"
+          icon={<span>✓</span>}
+        />
       </div>
 
-      {/* ── Aviso de Entregas Pendientes (Solo si existen) ── */}
+      {/* Pending Deliveries Alert */}
       {deliveredOrders.length > 0 && (
-        <div className="p-4 sm:p-5 rounded-2xl bg-amber-50 border border-amber-200/80 text-amber-900 flex flex-col sm:flex-row items-start sm:items-center justify-between gap-3 shadow-2xs">
+        <div className="p-4 sm:p-5 rounded-2xl bg-amber-50 border border-amber-200 text-amber-950 flex flex-col sm:flex-row items-start sm:items-center justify-between gap-3">
           <div className="flex items-center gap-3">
             <span className="text-2xl">⏳</span>
             <div>
               <h4 className="text-sm font-bold">
-                Tienes {deliveredOrders.length} entrega(s) esperando tu aprobación
+                Tienes {deliveredOrders.length} entrega(s) esperando tu revisión
               </h4>
-              <p className="text-xs text-amber-800/80">
-                Revisa el trabajo entregado por el freelancer para liberar los fondos de Escrow.
+              <p className="text-xs text-amber-800">
+                Aprueba los entregables o solicita cambios antes de que venza el contador de 5 días.
               </p>
             </div>
           </div>
           <Link to={`/orders/${deliveredOrders[0].id}`}>
-            <Button size="sm" variant="dark" className="!rounded-full text-xs font-bold py-1.5 px-4 whitespace-nowrap">
+            <Button size="sm" variant="primary">
               Revisar Entrega →
             </Button>
           </Link>
         </div>
       )}
 
-      {/* ── Sección: Mis Contrataciones Recientes ── */}
+      {/* Open Projects Posted by Client */}
+      {myProjects.length > 0 && (
+        <Card
+          title="Mis Proyectos Abiertos"
+          description="Requerimientos publicados en el tablero recibiendo propuestas"
+          headerAction={
+            <Link to="/projects/new">
+              <Button variant="outline" size="sm">
+                + Nuevo
+              </Button>
+            </Link>
+          }
+        >
+          <div className="divide-y divide-slate-100">
+            {myProjects.slice(0, 4).map((proj) => (
+              <div
+                key={proj.id}
+                className="py-3.5 first:pt-0 last:pb-0 flex flex-col sm:flex-row sm:items-center justify-between gap-3"
+              >
+                <div className="min-w-0">
+                  <div className="flex items-center gap-2 mb-0.5">
+                    <Badge variant={proj.status === "open" ? "emerald" : "neutral"} size="sm">
+                      {getOpenProjectStatusLabel(proj.status)}
+                    </Badge>
+                    <span className="text-xs text-slate-400">{proj.currency}</span>
+                  </div>
+                  <h4 className="text-sm font-bold text-slate-900 truncate">{proj.title}</h4>
+                </div>
+                <Link to={`/projects/${proj.id}`} className="shrink-0">
+                  <Button variant="outline" size="sm">
+                    Ver Propuestas →
+                  </Button>
+                </Link>
+              </div>
+            ))}
+          </div>
+        </Card>
+      )}
+
+      {/* Recent Orders */}
       <Card
         title="Mis Contrataciones Recientes"
-        description="Estado en vivo de los pedidos realizados a profesionales independientes"
+        description="Seguimiento en tiempo real de tus pedidos con pago protegido"
+        headerAction={
+          <Link to="/orders" className="text-xs font-semibold text-emerald-700 hover:underline">
+            Ver todas ({orders.length}) →
+          </Link>
+        }
       >
         {loading ? (
           <div className="py-8 text-center text-xs text-slate-400">
@@ -152,21 +171,22 @@ export default function ClientDashboard() {
           <div className="divide-y divide-slate-100">
             {orders.slice(0, 6).map((ord) => {
               const meta = getOrderStatusMeta(ord.status);
+              const ordCur = ((ord as { currency?: CurrencyCode }).currency || "BOB") as CurrencyCode;
 
               return (
                 <div
                   key={ord.id}
-                  className="py-4 first:pt-0 last:pb-0 flex flex-col sm:flex-row sm:items-center justify-between gap-3 sm:gap-4 min-w-0"
+                  className="py-4 first:pt-0 last:pb-0 flex flex-col sm:flex-row sm:items-center justify-between gap-3"
                 >
-                  <div className="flex items-start gap-3.5 min-w-0 flex-1">
+                  <div className="flex items-start gap-3 min-w-0 flex-1">
                     {ord.freelancer?.avatarUrl ? (
                       <img
                         src={ord.freelancer.avatarUrl}
                         alt={ord.freelancer.fullName || "Freelancer"}
-                        className="w-11 h-11 rounded-full object-cover shadow-2xs flex-shrink-0"
+                        className="w-10 h-10 rounded-xl object-cover border border-slate-200 shrink-0"
                       />
                     ) : (
-                      <div className="w-11 h-11 rounded-full bg-[#40798C]/15 text-[#40798C] font-bold text-sm flex items-center justify-center flex-shrink-0">
+                      <div className="w-10 h-10 rounded-xl bg-slate-900 text-white font-bold text-sm flex items-center justify-center shrink-0">
                         {(ord.freelancer?.fullName || "F")[0].toUpperCase()}
                       </div>
                     )}
@@ -180,41 +200,37 @@ export default function ClientDashboard() {
                           #{ord.id.slice(0, 8)}
                         </span>
                       </div>
-
-                      <h4 className="font-bold text-sm text-slate-900 truncate">
-                        {ord.title}
-                      </h4>
-
-                      <p className="text-xs text-slate-500 flex flex-wrap items-center gap-1.5 sm:gap-2">
-                        <span>
-                          Freelancer:{" "}
-                          <strong className="text-slate-700">
-                            {ord.freelancer?.fullName || "Profesional"}
-                          </strong>
-                        </span>
-                        <span className="hidden sm:inline">·</span>
-                        <span>{ord.deliveryDays} días estimados</span>
+                      <h4 className="font-bold text-sm text-slate-900 truncate">{ord.title}</h4>
+                      <p className="text-xs text-slate-500">
+                        Freelancer:{" "}
+                        <Link
+                          to={`/freelancers/${ord.freelancerId}`}
+                          className="font-semibold text-slate-800 hover:text-emerald-700"
+                        >
+                          {ord.freelancer?.fullName || "Profesional"}
+                        </Link>{" "}
+                        · {ord.deliveryDays} días
                       </p>
-
-                      <span className="text-xs font-bold text-[#1F363D] block pt-0.5">
-                        {ord.price !== null ? formatCurrency(ord.price) : "Precio pendiente de acuerdo"}
+                      <span className="text-xs font-bold text-slate-900 tabular-money block">
+                        {ord.price !== null
+                          ? formatAmount(ord.price, ordCur)
+                          : "Pendiente de propuesta"}
                       </span>
                     </div>
                   </div>
 
-                  <div className="flex flex-wrap items-center gap-2 pt-2 sm:pt-0 border-t sm:border-t-0 border-slate-100 flex-shrink-0">
-                    <Link to={`/messages`}>
-                      <Button variant="ghost" size="sm" className="!rounded-full text-xs">
+                  <div className="flex items-center gap-2 shrink-0">
+                    <Link to="/messages">
+                      <Button variant="ghost" size="sm">
                         💬 Chat
                       </Button>
                     </Link>
                     <Link to={`/orders/${ord.id}`}>
                       <Button
                         size="sm"
-                        variant={ord.status === "entregado" ? "primary" : "outline"}
-                        className="!rounded-full text-xs font-semibold py-1.5 px-3.5"
+                        variant={ord.status === "entregado" ? "emerald" : "outline"}
                       >
-                        {ord.status === "entregado" ? "Aprobar Entrega" : "Ver Detalles →"}
+                        {ord.status === "entregado" ? "Revisar Entrega" : "Ver Orden →"}
                       </Button>
                     </Link>
                   </div>
@@ -223,51 +239,29 @@ export default function ClientDashboard() {
             })}
           </div>
         ) : (
-          <div className="p-10 text-center rounded-2xl bg-slate-50/70 border border-slate-200/80 space-y-3">
+          <div className="p-10 text-center rounded-2xl bg-slate-50 border border-dashed border-slate-200 space-y-3">
             <span className="text-3xl block">💼</span>
-            <div className="space-y-1">
-              <h4 className="font-bold text-sm text-slate-800">
-                Aún no has contratado ningún servicio
-              </h4>
-              <p className="text-xs text-slate-500 max-w-sm mx-auto">
-                Explora el catálogo de especialistas verificados en desarrollo, diseño, marketing y más. Tus pagos siempre están 100% protegidos por el sistema Escrow.
-              </p>
+            <h4 className="font-bold text-sm text-slate-900">
+              Aún no tienes contrataciones activas
+            </h4>
+            <p className="text-xs text-slate-500 max-w-md mx-auto">
+              Contrata un servicio de precio fijo o publica un Proyecto Abierto para recibir propuestas de talento verificado.
+            </p>
+            <div className="flex justify-center gap-2 pt-1">
+              <Link to="/categories">
+                <Button size="sm" variant="primary">
+                  Explorar Servicios
+                </Button>
+              </Link>
+              <Link to="/projects/new">
+                <Button size="sm" variant="emerald">
+                  Publicar Proyecto
+                </Button>
+              </Link>
             </div>
-            <Link to="/" className="inline-block pt-1">
-              <Button size="sm" variant="dark" className="!rounded-full text-xs font-bold py-2 px-5 shadow-sm">
-                Explorar Servicios en el Marketplace
-              </Button>
-            </Link>
           </div>
         )}
       </Card>
-
-      {/* ── Banner Estilo Isla para Nuevas Contrataciones ── */}
-      <div className="relative rounded-[1.5rem] bg-gradient-to-r from-[#1F363D] to-[#2A4852] text-white p-7 sm:p-9 shadow-sm overflow-hidden flex flex-col sm:flex-row items-center justify-between gap-6">
-        <div className="space-y-1.5 text-center sm:text-left max-w-lg z-10">
-          <div className="inline-flex items-center gap-1.5 px-3 py-0.5 rounded-full text-[11px] font-semibold bg-white/10 text-[#CFE0C3] border border-white/10 mb-1">
-            🔒 Garantía Total WorkIn
-          </div>
-          <h3 className="text-base sm:text-lg font-bold">
-            ¿Buscas talento calificado para un nuevo requerimiento?
-          </h3>
-          <p className="text-xs text-slate-200/80 leading-relaxed">
-            Publica tus requerimientos, acuerda plazos sin sorpresas y deposita en custodia solo cuando estés listo para comenzar.
-          </p>
-        </div>
-
-        <div className="flex flex-wrap items-center justify-center gap-2.5 z-10 flex-shrink-0">
-          <Link to="/">
-            <Button
-              size="sm"
-              variant="outline"
-              className="!rounded-full bg-white text-[#1F363D] hover:bg-[#CFE0C3] border-transparent font-bold text-xs py-2 px-5 shadow-sm"
-            >
-              Buscar en Marketplace
-            </Button>
-          </Link>
-        </div>
-      </div>
     </DashboardLayout>
   );
 }

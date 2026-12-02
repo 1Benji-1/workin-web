@@ -2,7 +2,7 @@ import { useState, useEffect, useCallback } from "react";
 import { useAuth } from "../shared/context/AuthContext";
 import { getOrdersByUser } from "@freelance/api";
 import { supabase } from "../shared/lib/supabaseClient";
-import type { OrderWithDetails } from "@freelance/types";
+import type { OrderWithDetails, CurrencyCode, PaymentMode } from "@freelance/types";
 
 interface RawOrderItem {
   id: string;
@@ -12,9 +12,17 @@ interface RawOrderItem {
   package_id: string | null;
   title: string;
   description: string;
+  currency?: CurrencyCode;
+  subtotal?: number | null;
+  client_fee?: number | null;
+  freelancer_fee?: number | null;
   price: number | null;
   freelancer_price?: number | null;
   commission_amount?: number | null;
+  payment_mode?: PaymentMode;
+  revisions_included?: number;
+  revisions_used?: number;
+  auto_approve_at?: string | null;
   delivery_days: number;
   status: OrderWithDetails["status"];
   agreed_at: string | null;
@@ -59,90 +67,115 @@ export function useOrders(options: UseOrdersOptions = {}) {
   const [loading, setLoading] = useState(true);
   const [error, setError] = useState<string | null>(null);
 
-  const fetchOrders = useCallback(async (silent = false) => {
-    if (!user) {
-      setOrders([]);
-      setLoading(false);
-      return;
-    }
-
-    if (!silent) {
-      setLoading(true);
-    }
-    setError(null);
-    try {
-      const { data, error: sErr } = await getOrdersByUser(
-        supabase,
-        user.id,
-        options.roleFilter
-      );
-
-      if (sErr) {
-        setError(sErr.message);
-      } else if (data) {
-        const rawItems = data as unknown as RawOrderItem[];
-        const mapped: OrderWithDetails[] = rawItems.map((item) => ({
-          id: item.id,
-          clientId: item.client_id,
-          freelancerId: item.freelancer_id,
-          serviceId: item.service_id,
-          packageId: item.package_id,
-          title: item.title,
-          description: item.description,
-          price: item.price !== null && item.price !== undefined ? Number(item.price) : null,
-          freelancerPrice: item.freelancer_price !== null && item.freelancer_price !== undefined ? Number(item.freelancer_price) : null,
-          commissionAmount: item.commission_amount !== null && item.commission_amount !== undefined ? Number(item.commission_amount) : null,
-          deliveryDays: item.delivery_days,
-          status: item.status,
-          agreedAt: item.agreed_at,
-          paymentActivatedAt: item.payment_activated_at,
-          deliveryDueDate: item.delivery_due_date,
-          deliveredAt: item.delivered_at,
-          completedAt: item.completed_at,
-          createdAt: item.created_at,
-          updatedAt: item.updated_at,
-          client: {
-            id: item.client?.id || item.client_id,
-            fullName: item.client?.full_name || "Cliente",
-            avatarUrl: item.client?.avatar_url || null,
-          },
-          freelancer: {
-            id: item.freelancer?.id || item.freelancer_id,
-            fullName: item.freelancer?.full_name || "Freelancer",
-            avatarUrl: item.freelancer?.avatar_url || null,
-            headline: item.freelancer?.headline || null,
-          },
-          service: item.service
-            ? {
-                id: item.service.id,
-                title: item.service.title,
-                coverImage: item.service.cover_image || null,
-              }
-            : null,
-          requirements: (item.requirements || []).map((r) => ({
-            id: r.id,
-            orderId: r.order_id,
-            description: r.description,
-            isCompleted: r.is_completed,
-            createdAt: r.created_at,
-          })),
-          statusHistory: [],
-        }));
-
-        setOrders(mapped);
+  const fetchOrders = useCallback(
+    async (silent = false) => {
+      if (!user) {
+        setOrders([]);
+        setLoading(false);
+        return;
       }
-    } catch (err: unknown) {
-      setError(err instanceof Error ? err.message : "Error al cargar órdenes");
-    } finally {
-      setLoading(false);
-    }
-  }, [user, options.roleFilter]);
+
+      if (!silent) setLoading(true);
+      setError(null);
+      try {
+        const { data, error: sErr } = await getOrdersByUser(
+          supabase,
+          user.id,
+          options.roleFilter
+        );
+
+        if (sErr) {
+          setError(sErr.message);
+        } else if (data) {
+          const rawItems = data as unknown as RawOrderItem[];
+          const mapped: OrderWithDetails[] = rawItems.map((item) => ({
+            id: item.id,
+            clientId: item.client_id,
+            freelancerId: item.freelancer_id,
+            serviceId: item.service_id,
+            packageId: item.package_id,
+            title: item.title,
+            description: item.description,
+            currency: (item.currency || "BOB") as CurrencyCode,
+            subtotal:
+              item.subtotal !== null && item.subtotal !== undefined
+                ? Number(item.subtotal)
+                : item.freelancer_price !== null && item.freelancer_price !== undefined
+                ? Number(item.freelancer_price)
+                : null,
+            clientFee:
+              item.client_fee !== null && item.client_fee !== undefined
+                ? Number(item.client_fee)
+                : null,
+            freelancerFee:
+              item.freelancer_fee !== null && item.freelancer_fee !== undefined
+                ? Number(item.freelancer_fee)
+                : null,
+            price: item.price !== null && item.price !== undefined ? Number(item.price) : null,
+            freelancerPrice:
+              item.freelancer_price !== null && item.freelancer_price !== undefined
+                ? Number(item.freelancer_price)
+                : null,
+            commissionAmount:
+              item.commission_amount !== null && item.commission_amount !== undefined
+                ? Number(item.commission_amount)
+                : null,
+            paymentMode: (item.payment_mode || "single") as PaymentMode,
+            revisionsIncluded: item.revisions_included ?? 2,
+            revisionsUsed: item.revisions_used ?? 0,
+            autoApproveAt: item.auto_approve_at || null,
+            deliveryDays: item.delivery_days,
+            status: item.status,
+            agreedAt: item.agreed_at,
+            paymentActivatedAt: item.payment_activated_at,
+            deliveryDueDate: item.delivery_due_date,
+            deliveredAt: item.delivered_at,
+            completedAt: item.completed_at,
+            createdAt: item.created_at,
+            updatedAt: item.updated_at,
+            client: {
+              id: item.client?.id || item.client_id,
+              fullName: item.client?.full_name || "Cliente",
+              avatarUrl: item.client?.avatar_url || null,
+            },
+            freelancer: {
+              id: item.freelancer?.id || item.freelancer_id,
+              fullName: item.freelancer?.full_name || "Freelancer",
+              avatarUrl: item.freelancer?.avatar_url || null,
+              headline: item.freelancer?.headline || null,
+            },
+            service: item.service
+              ? {
+                  id: item.service.id,
+                  title: item.service.title,
+                  coverImage: item.service.cover_image || null,
+                }
+              : null,
+            requirements: (item.requirements || []).map((r) => ({
+              id: r.id,
+              orderId: r.order_id,
+              description: r.description,
+              isCompleted: r.is_completed,
+              createdAt: r.created_at,
+            })),
+            statusHistory: [],
+          }));
+
+          setOrders(mapped);
+        }
+      } catch (err: unknown) {
+        setError(err instanceof Error ? err.message : "Error al cargar órdenes");
+      } finally {
+        setLoading(false);
+      }
+    },
+    [user, options.roleFilter]
+  );
 
   useEffect(() => {
     fetchOrders();
   }, [fetchOrders]);
 
-  // Suscripción Realtime a cambios en la tabla orders
   useEffect(() => {
     if (!user) return;
 
@@ -150,11 +183,7 @@ export function useOrders(options: UseOrdersOptions = {}) {
       .channel(`user_orders_realtime_${user.id}`)
       .on(
         "postgres_changes",
-        {
-          event: "*",
-          schema: "public",
-          table: "orders",
-        },
+        { event: "*", schema: "public", table: "orders" },
         () => {
           fetchOrders(true);
         }
@@ -162,19 +191,14 @@ export function useOrders(options: UseOrdersOptions = {}) {
       .subscribe();
 
     const handleFocusOrVisible = () => {
-      if (document.visibilityState === "visible") {
-        fetchOrders(true);
-      }
+      if (document.visibilityState === "visible") fetchOrders(true);
     };
 
     window.addEventListener("focus", handleFocusOrVisible);
     document.addEventListener("visibilitychange", handleFocusOrVisible);
 
-    // Polling ligero cada 8s
     const pollInterval = setInterval(() => {
-      if (document.visibilityState === "visible") {
-        fetchOrders(true);
-      }
+      if (document.visibilityState === "visible") fetchOrders(true);
     }, 8000);
 
     return () => {

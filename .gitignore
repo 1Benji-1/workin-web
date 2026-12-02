@@ -7,3 +7,5 @@ dist
 supabase/.branches
 supabase/.temp
 repomix-output.xml
+graphify-out/cache/
+graphify-out/20*/

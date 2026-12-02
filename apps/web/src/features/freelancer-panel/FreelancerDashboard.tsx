@@ -1,25 +1,32 @@
 import React, { useEffect, useState, useCallback } from "react";
 import { Link } from "react-router-dom";
+import type { CurrencyCode, Wallet } from "@freelance/types";
 import { useAuth } from "../../shared/context/AuthContext";
+import { useCurrency } from "../../shared/context/CurrencyContext";
 import {
   getServicesByFreelancer,
   updateService,
   getPayoutsByFreelancer,
+  getUserWallets,
 } from "@freelance/api";
 import type { PayoutWithOrder } from "@freelance/api";
 import { useOrders } from "../../hooks/useOrders";
-import { getOrderStatusMeta, canFreelancerActivatePayment, formatCurrency } from "@freelance/core";
+import {
+  getOrderStatusMeta,
+  canFreelancerActivatePayment,
+  calculateSplitFees,
+} from "@freelance/core";
 import { supabase } from "../../shared/lib/supabaseClient";
-import { Card, Button, Badge } from "@freelance/ui";
+import { Card, Button, Badge, StatCard } from "@freelance/ui";
 import { DashboardLayout } from "../../shared/components/DashboardLayout";
 import { PayoutHistory } from "../payments";
-import { RatingStars } from "../reviews";
 
 interface FreelancerServiceItem {
   id: string;
   title: string;
   description: string;
   price: number;
+  currency?: CurrencyCode;
   delivery_days: number;
   status: string;
   rating: number;
@@ -31,11 +38,15 @@ interface FreelancerServiceItem {
 }
 
 export default function FreelancerDashboard() {
-  const { user, profile } = useAuth();
-  const { orders: myOrders, loading: loadingOrders } = useOrders({ roleFilter: "as_freelancer" });
+  const { user, profile, isKycApproved } = useAuth();
+  const { formatAmount, convert, currency } = useCurrency();
+  const { orders: myOrders, loading: loadingOrders } = useOrders({
+    roleFilter: "as_freelancer",
+  });
 
   const [myServices, setMyServices] = useState<FreelancerServiceItem[]>([]);
   const [payouts, setPayouts] = useState<PayoutWithOrder[]>([]);
+  const [wallets, setWallets] = useState<Wallet[]>([]);
   const [loadingServices, setLoadingServices] = useState(true);
   const [loadingPayouts, setLoadingPayouts] = useState(true);
   const [statusUpdatingId, setStatusUpdatingId] = useState<string | null>(null);
@@ -45,13 +56,15 @@ export default function FreelancerDashboard() {
     setLoadingServices(true);
     setLoadingPayouts(true);
     try {
-      const [{ data: srvs }, { data: pos }] = await Promise.all([
+      const [{ data: srvs }, { data: pos }, { data: wals }] = await Promise.all([
         getServicesByFreelancer(supabase, user.id),
         getPayoutsByFreelancer(supabase, user.id),
+        getUserWallets(supabase, user.id),
       ]);
 
       if (srvs) setMyServices(srvs as unknown as FreelancerServiceItem[]);
       if (pos) setPayouts(pos);
+      if (wals) setWallets(wals);
     } finally {
       setLoadingServices(false);
       setLoadingPayouts(false);
@@ -73,102 +86,189 @@ export default function FreelancerDashboard() {
     }
   };
 
-  // Fondos actualmente retenidos en Escrow (monto neto garantizado al freelancer para órdenes en progreso)
-  const escrowHeld = myOrders
-    .filter((o) => o.status === "en_progreso")
-    .reduce((acc, o) => acc + (o.freelancerPrice ?? (o.price ? o.price / 1.12 : 0)), 0);
+  // Escrow retenido neto real (5% descuento sobre subtotal) o desde wallets
+  const escrowFromOrders = myOrders
+    .filter((o) => o.status === "en_progreso" || o.status === "entregado")
+    .reduce((acc, o) => {
+      const ordCur = ((o as { currency?: CurrencyCode }).currency || "BOB") as CurrencyCode;
+      const subtotal = o.freelancerPrice ?? (o.price ? o.price / 1.05 : 0);
+      const net = calculateSplitFees(subtotal).freelancerNet;
+      return acc + convert(net, ordCur, currency);
+    }, 0);
 
-  // Ganancias netas liberadas (obtenidas del historial real de payouts)
-  const releasedEarnings = payouts
-    .filter((p) => p.status === "completed")
-    .reduce((acc, p) => acc + p.amount, 0);
+  const availableWalletTotal = wallets.reduce(
+    (acc, w) => acc + convert(w.availableBalance, w.currency, currency),
+    0
+  );
+
+  const hasCompleteProfile = Boolean(
+    profile?.headline && profile.headline.trim().length > 0 && (profile.skills?.length || 0) > 0
+  );
+  const onboardingSteps = [
+    {
+      label: "Completa tu perfil profesional (titular y habilidades)",
+      done: hasCompleteProfile,
+      to: "/profile",
+      cta: "Completar perfil →",
+    },
+    {
+      label: "Verifica tu identidad para ganar confianza y publicar",
+      done: isKycApproved,
+      to: "/profile?tab=kyc",
+      cta: profile?.kycStatus === "pending" ? "Ver estado →" : "Verificar identidad →",
+    },
+    {
+      label: "Publica tu primer servicio en el catálogo",
+      done: myServices.length > 0,
+      to: "/services/new",
+      cta: "Publicar servicio →",
+    },
+  ];
+  const completedStepsCount = onboardingSteps.filter((s) => s.done).length;
+  const showOnboardingChecklist = !loadingServices && completedStepsCount < onboardingSteps.length;
 
   return (
     <DashboardLayout
-      title="Dashboard"
-      subtitle={`Bienvenido, ${profile?.fullName || user?.email}. Administra tus ofertas, contratos y finanzas.`}
+      title="Panel de Freelancer"
+      subtitle={`Bienvenido, ${profile?.fullName || user?.email}. Gestiona tus servicios, propuestas y ganancias.`}
       actions={
-        <div className="flex flex-wrap items-center gap-2 sm:gap-2.5">
-          <Link to="/orders">
-            <Button variant="outline" size="sm" className="!rounded-full text-xs font-semibold py-1.5 px-4">
-              Ver Órdenes ({myOrders.length})
+        <div className="flex flex-wrap items-center gap-2">
+          <Link to="/projects">
+            <Button variant="outline" size="sm">
+              Explorar Encargos
             </Button>
           </Link>
           <Link to="/services/new">
-            <Button variant="primary" size="sm" className="!rounded-full text-xs font-bold py-1.5 px-4 shadow-sm">
+            <Button variant="emerald" size="sm">
               + Publicar Servicio
             </Button>
           </Link>
         </div>
       }
     >
-      {/* Resumen Financiero y de Actividad - 4 Bloques de Color estilo diseno.png */}
-      <div className="grid grid-cols-1 sm:grid-cols-2 xl:grid-cols-4 gap-3.5 sm:gap-4">
-        {/* KPI 1: #40798C (Azul-Verdoso) */}
-        <div className="bg-[#40798C] text-white p-5 sm:p-6 rounded-[1.5rem] shadow-sm transition-transform hover:-translate-y-0.5 min-w-0 flex flex-col justify-between">
-          <div className="flex items-center justify-between opacity-90 text-[11px] sm:text-xs font-semibold tracking-wider">
-            <span className="truncate">FONDOS EN CUSTODIA</span>
-            <span className="text-lg flex-shrink-0">🛡️</span>
+      {/* Verification Gate Banner */}
+      {!isKycApproved && (
+        <div className="rounded-2xl border border-amber-300 bg-amber-50 p-4 sm:p-5 flex flex-col sm:flex-row sm:items-center justify-between gap-4">
+          <div className="space-y-1">
+            <Badge variant="warning" size="sm" dot>
+              {profile?.kycStatus === "pending"
+                ? "Verificación en revisión"
+                : "Verificación de identidad requerida"}
+            </Badge>
+            <h3 className="text-sm font-bold text-slate-900">
+              {profile?.kycStatus === "pending"
+                ? "Tu verificación de identidad está siendo revisada por Soporte"
+                : "Verifica tu identidad para publicar servicios y postular a encargos"}
+            </h3>
+            <p className="text-xs text-slate-700">
+              Al aprobarse recibirás la insignia de Identidad verificada en tu perfil público.
+            </p>
           </div>
-          <div className="mt-3 sm:mt-4">
-            <span className="text-2xl sm:text-3xl font-black tracking-tight block truncate">{formatCurrency(escrowHeld)}</span>
-          </div>
-          <p className="text-[11px] text-white/80 mt-2 font-medium truncate">
-            Garantizado en órdenes activas.
-          </p>
+          <Link to="/profile?tab=kyc" className="shrink-0">
+            <Button variant="emerald" size="sm">
+              {profile?.kycStatus === "pending" ? "Ver estado →" : "Verificar identidad →"}
+            </Button>
+          </Link>
         </div>
+      )}
 
-        {/* KPI 2: #70A9A1 (Verde Agua) */}
-        <div className="bg-[#70A9A1] text-white p-5 sm:p-6 rounded-[1.5rem] shadow-sm transition-transform hover:-translate-y-0.5 min-w-0 flex flex-col justify-between">
-          <div className="flex items-center justify-between opacity-90 text-[11px] sm:text-xs font-semibold tracking-wider">
-            <span className="truncate">GANANCIAS NETAS</span>
-            <span className="text-lg flex-shrink-0">💵</span>
+      {/* Checklist de Primeros Pasos */}
+      {showOnboardingChecklist && (
+        <Card
+          title="Primeros pasos para empezar a vender"
+          description="Completa estos 3 pasos para destacar tu perfil y recibir tus primeros clientes."
+          headerAction={
+            <Badge variant="emerald" size="sm">
+              {completedStepsCount} / {onboardingSteps.length} completados
+            </Badge>
+          }
+        >
+          <div className="divide-y divide-slate-100">
+            {onboardingSteps.map((step) => (
+              <div
+                key={step.label}
+                className="py-3 first:pt-0 last:pb-0 flex flex-col sm:flex-row sm:items-center justify-between gap-2 text-xs"
+              >
+                <div className="flex items-center gap-2.5">
+                  <span
+                    className={`h-5 w-5 rounded-full flex items-center justify-center text-[11px] font-bold shrink-0 ${
+                      step.done
+                        ? "bg-emerald-100 text-emerald-700"
+                        : "bg-slate-100 text-slate-400 border border-slate-200"
+                    }`}
+                  >
+                    {step.done ? "✓" : "•"}
+                  </span>
+                  <span
+                    className={
+                      step.done
+                        ? "text-slate-400 line-through"
+                        : "text-slate-800 font-semibold"
+                    }
+                  >
+                    {step.label}
+                  </span>
+                </div>
+                {!step.done && (
+                  <Link
+                    to={step.to}
+                    className="text-xs font-semibold text-emerald-700 hover:underline shrink-0"
+                  >
+                    {step.cta}
+                  </Link>
+                )}
+              </div>
+            ))}
           </div>
-          <div className="mt-3 sm:mt-4">
-            <span className="text-2xl sm:text-3xl font-black tracking-tight block truncate">{formatCurrency(releasedEarnings)}</span>
-          </div>
-          <p className="text-[11px] text-white/80 mt-2 font-medium truncate">
-            Disponibles tras entrega aprobada.
-          </p>
-        </div>
+        </Card>
+      )}
 
-        {/* KPI 3: #9EC1A3 (Verde Pastel) */}
-        <div className="bg-[#9EC1A3] text-[#1F363D] p-5 sm:p-6 rounded-[1.5rem] shadow-sm transition-transform hover:-translate-y-0.5 min-w-0 flex flex-col justify-between">
-          <div className="flex items-center justify-between opacity-90 text-[11px] sm:text-xs font-bold tracking-wider">
-            <span className="truncate">SERVICIOS ACTIVOS</span>
-            <span className="text-lg flex-shrink-0">💼</span>
-          </div>
-          <div className="mt-3 sm:mt-4 flex items-baseline gap-2">
-            <span className="text-2xl sm:text-3xl font-black tracking-tight">{myServices.length}</span>
-            <span className="text-xs font-bold text-[#1F363D]/70">ofertas</span>
-          </div>
-          <p className="text-[11px] text-[#1F363D]/80 mt-2 font-medium truncate">
-            {myServices.filter((s) => s.status === "active").length} visibles en marketplace.
-          </p>
-        </div>
-
-        {/* KPI 4: #CFE0C3 (Menta Claro) */}
-        <div className="bg-[#CFE0C3] text-[#1F363D] p-5 sm:p-6 rounded-[1.5rem] shadow-sm transition-transform hover:-translate-y-0.5 min-w-0 flex flex-col justify-between">
-          <div className="flex items-center justify-between opacity-90 text-[11px] sm:text-xs font-bold tracking-wider">
-            <span className="truncate">REPUTACIÓN</span>
-            <span className="text-lg flex-shrink-0">⭐</span>
-          </div>
-          <div className="mt-3 sm:mt-4 flex items-center gap-2">
-            <span className="text-2xl sm:text-3xl font-black tracking-tight">
-              {profile?.ratingAvg ? Number(profile.ratingAvg).toFixed(1) : "5.0"}
-            </span>
-            <RatingStars rating={profile?.ratingAvg ? Number(profile.ratingAvg) : 5.0} size="xs" />
-          </div>
-          <p className="text-[11px] text-[#1F363D]/80 mt-2 font-medium truncate">
-            {profile?.reviewsCount ?? 0} {profile?.reviewsCount === 1 ? "reseña" : "reseñas recibidas"}.
-          </p>
-        </div>
+      {/* 4 KPI StatCards */}
+      <div className="grid grid-cols-1 sm:grid-cols-2 xl:grid-cols-4 gap-4">
+        <StatCard
+          label="Por cobrar en pedidos activos"
+          value={formatAmount(escrowFromOrders, currency)}
+          subtitle={`Neto estimado en ${currency} (-5%)`}
+          tone="indigo"
+          icon={<span>🛡️</span>}
+        />
+        <StatCard
+          label="Saldo disponible para retirar"
+          value={formatAmount(availableWalletTotal, currency)}
+          subtitle="Listo para retirar en USDT"
+          tone="emerald"
+          icon={<span>💵</span>}
+        />
+        <StatCard
+          label="Servicios Publicados"
+          value={myServices.length}
+          subtitle={`${myServices.filter((s) => s.status === "active").length} activos en catálogo`}
+          tone="default"
+          icon={<span>💼</span>}
+        />
+        <StatCard
+          label="Reputación Verificada"
+          value={profile?.ratingAvg ? `${Number(profile.ratingAvg).toFixed(1)} ★` : "Nuevo"}
+          subtitle={`${profile?.reviewsCount ?? 0} reseñas recibidas`}
+          tone="amber"
+          icon={<span>⭐</span>}
+        />
       </div>
 
-      {/* Sección 1: Mis Servicios Publicados */}
+      {/* My Services */}
       <Card
         title="Mis Servicios Publicados"
-        description="Ofertas activas en el marketplace que pueden ser contratadas por clientes"
+        description="Ofertas de precio fijo visibles en el catálogo público"
+        headerAction={
+          user ? (
+            <Link
+              to={`/freelancers/${user.id}`}
+              className="text-xs font-semibold text-emerald-700 hover:underline"
+            >
+              Ver mi perfil público →
+            </Link>
+          ) : undefined
+        }
       >
         {loadingServices ? (
           <div className="py-8 text-center text-xs text-slate-400">
@@ -176,84 +276,90 @@ export default function FreelancerDashboard() {
           </div>
         ) : myServices.length > 0 ? (
           <div className="divide-y divide-slate-100">
-            {myServices.map((srv) => (
-              <div
-                key={srv.id}
-                className="py-4 first:pt-0 last:pb-0 flex flex-col sm:flex-row sm:items-center justify-between gap-3 sm:gap-4 min-w-0 hover:bg-slate-50/50 transition-colors p-2 sm:p-3 rounded-2xl"
-              >
-                <div className="flex items-start gap-3.5 min-w-0 flex-1">
-                  <div className="w-12 h-12 rounded-2xl bg-slate-100 flex items-center justify-center text-2xl flex-shrink-0 shadow-2xs">
-                    {srv.category?.icon || "💼"}
-                  </div>
-                  <div className="min-w-0 flex-1 space-y-1">
-                    <div className="flex flex-wrap items-center gap-2">
-                      <h4 className="font-bold text-sm text-slate-900 truncate">
-                        {srv.title}
-                      </h4>
-                      <Badge
-                        variant={srv.status === "active" ? "accent" : "neutral"}
-                        size="sm"
-                      >
-                        {srv.status === "active" ? "Activo" : "Pausado"}
-                      </Badge>
+            {myServices.map((srv) => {
+              const srvCur = (srv.currency || "BOB") as CurrencyCode;
+              return (
+                <div
+                  key={srv.id}
+                  className="py-4 first:pt-0 last:pb-0 flex flex-col sm:flex-row sm:items-center justify-between gap-3"
+                >
+                  <div className="flex items-start gap-3 min-w-0 flex-1">
+                    <div className="w-11 h-11 rounded-xl bg-slate-100 flex items-center justify-center text-xl shrink-0">
+                      {srv.category?.icon || "💼"}
                     </div>
-                    <p className="text-xs text-slate-500 truncate">
-                      {srv.category?.name} · Entrega en {srv.delivery_days} días · ⭐ {Number(srv.rating).toFixed(1)}
-                    </p>
-                    <span className="text-xs font-bold text-[#1F363D] inline-block">
-                      Desde {formatCurrency(srv.price)}
-                    </span>
+                    <div className="min-w-0 flex-1 space-y-1">
+                      <div className="flex flex-wrap items-center gap-2">
+                        <h4 className="font-bold text-sm text-slate-900 truncate">{srv.title}</h4>
+                        <Badge
+                          variant={srv.status === "active" ? "emerald" : "neutral"}
+                          size="sm"
+                        >
+                          {srv.status === "active" ? "Activo" : "Pausado"}
+                        </Badge>
+                      </div>
+                      <p className="text-xs text-slate-500">
+                        {srv.category?.name} · {srv.delivery_days} días · ★{" "}
+                        {Number(srv.rating).toFixed(1)}
+                      </p>
+                      <span className="text-xs font-bold text-slate-900 tabular-money block">
+                        {formatAmount(srv.price, srvCur)}
+                      </span>
+                    </div>
+                  </div>
+
+                  <div className="flex flex-wrap items-center gap-2 shrink-0">
+                    <Link to={`/services/${srv.id}`}>
+                      <Button variant="ghost" size="sm">
+                        Ver
+                      </Button>
+                    </Link>
+                    <Link to={`/services/${srv.id}/edit`}>
+                      <Button variant="outline" size="sm">
+                        Editar
+                      </Button>
+                    </Link>
+                    <Button
+                      variant="ghost"
+                      size="sm"
+                      disabled={statusUpdatingId === srv.id}
+                      onClick={() => handleToggleServiceStatus(srv.id, srv.status)}
+                    >
+                      {srv.status === "active" ? "Pausar" : "Reactivar"}
+                    </Button>
                   </div>
                 </div>
-
-                <div className="flex flex-wrap items-center gap-2 pt-2 sm:pt-0 border-t sm:border-t-0 border-slate-100 flex-shrink-0">
-                  <Link to={`/services/${srv.id}`}>
-                    <Button variant="ghost" size="sm" className="!rounded-full text-xs font-medium">
-                      Ver público
-                    </Button>
-                  </Link>
-                  <Link to={`/services/${srv.id}/edit`}>
-                    <Button variant="outline" size="sm" className="!rounded-full text-xs font-semibold">
-                      Editar
-                    </Button>
-                  </Link>
-                  <Button
-                    variant="ghost"
-                    size="sm"
-                    disabled={statusUpdatingId === srv.id}
-                    onClick={() => handleToggleServiceStatus(srv.id, srv.status)}
-                    className="!rounded-full text-xs text-slate-500 hover:text-slate-800 cursor-pointer"
-                  >
-                    {srv.status === "active" ? "Pausar" : "Reactivar"}
-                  </Button>
-                </div>
-              </div>
-            ))}
+              );
+            })}
           </div>
         ) : (
-          <div className="text-center py-10 border border-dashed border-slate-200 rounded-2xl space-y-3 bg-slate-50/50">
+          <div className="text-center py-10 border border-dashed border-slate-200 rounded-2xl space-y-3 bg-slate-50/70">
             <span className="text-3xl block">🚀</span>
-            <div className="space-y-1">
-              <h4 className="font-bold text-slate-800 text-sm">
-                Aún no has publicado ningún servicio
-              </h4>
-              <p className="text-xs text-slate-500 max-w-sm mx-auto">
-                Crea tu primera oferta para que clientes potenciales puedan encontrarte y contratarte.
-              </p>
+            <h4 className="font-bold text-slate-900 text-sm">
+              Aún no has publicado servicios
+            </h4>
+            <p className="text-xs text-slate-500 max-w-sm mx-auto">
+              Publica tu primer servicio con precio fijo o postula en el tablero de proyectos abiertos.
+            </p>
+            <div className="flex justify-center gap-2 pt-1">
+              <Link to="/services/new">
+                <Button size="sm" variant="emerald">
+                  + Publicar Servicio
+                </Button>
+              </Link>
+              <Link to="/projects">
+                <Button size="sm" variant="outline">
+                  Ver Proyectos Abiertos
+                </Button>
+              </Link>
             </div>
-            <Link to="/services/new" className="inline-block pt-1">
-              <Button size="sm" variant="dark" className="!rounded-full text-xs font-bold py-2 px-5 shadow-sm">
-                + Publicar mi primer servicio
-              </Button>
-            </Link>
           </div>
         )}
       </Card>
 
-      {/* Sección 2: Órdenes Recibidas */}
+      {/* Incoming Orders */}
       <Card
-        title="Órdenes Recibidas de Clientes"
-        description="Pedidos y acuerdos solicitados directamente a tus servicios"
+        title="Órdenes Recibidas"
+        description="Pedidos activos, hitos y solicitudes de contratación"
       >
         {loadingOrders ? (
           <div className="py-8 text-center text-xs text-slate-400">
@@ -263,12 +369,15 @@ export default function FreelancerDashboard() {
           <div className="divide-y divide-slate-100">
             {myOrders.map((ord) => {
               const meta = getOrderStatusMeta(ord.status);
-              const canActivate = user ? canFreelancerActivatePayment(ord.status, ord.freelancerId, user.id) : false;
+              const ordCur = ((ord as { currency?: CurrencyCode }).currency || "BOB") as CurrencyCode;
+              const canActivate = user
+                ? canFreelancerActivatePayment(ord.status, ord.freelancerId, user.id)
+                : false;
 
               return (
                 <div
                   key={ord.id}
-                  className="py-4 first:pt-0 last:pb-0 flex flex-col sm:flex-row sm:items-center justify-between gap-3 sm:gap-4 min-w-0 hover:bg-slate-50/50 transition-colors p-2 sm:p-3 rounded-2xl"
+                  className="py-4 first:pt-0 last:pb-0 flex flex-col sm:flex-row sm:items-center justify-between gap-3"
                 >
                   <div className="space-y-1 min-w-0 flex-1">
                     <div className="flex flex-wrap items-center gap-2">
@@ -279,37 +388,29 @@ export default function FreelancerDashboard() {
                         #{ord.id.slice(0, 8)}
                       </span>
                     </div>
-
-                    <h4 className="font-bold text-sm text-slate-900 break-words">
-                      {ord.title}
-                    </h4>
-
-                    <p className="text-xs text-slate-500 flex flex-wrap items-center gap-1.5 sm:gap-2">
-                      <span>Cliente: <strong className="text-slate-700">{ord.client.fullName}</strong></span>
-                      <span className="hidden sm:inline">·</span>
-                      <span>{ord.deliveryDays} días estimados</span>
+                    <h4 className="font-bold text-sm text-slate-900">{ord.title}</h4>
+                    <p className="text-xs text-slate-500">
+                      Cliente: <strong className="text-slate-800">{ord.client.fullName}</strong> ·{" "}
+                      {ord.deliveryDays} días
                     </p>
-
-                    <span className="text-xs font-bold text-[#1F363D] block pt-0.5">
-                      {ord.price !== null ? formatCurrency(ord.price) : "Precio pendiente de acuerdo"}
+                    <span className="text-xs font-bold text-slate-900 tabular-money block">
+                      {ord.price !== null
+                        ? formatAmount(ord.price, ordCur)
+                        : "Precio pendiente de acuerdo"}
                     </span>
                   </div>
 
-                  <div className="flex flex-wrap items-center gap-2 pt-2 sm:pt-0 border-t sm:border-t-0 border-slate-100 flex-shrink-0">
+                  <div className="flex items-center gap-2 shrink-0">
                     {canActivate && (
                       <Link to={`/orders/${ord.id}`}>
-                        <Button
-                          size="sm"
-                          className="bg-[#40798C] text-white hover:bg-[#2E5664] !rounded-full text-xs font-bold py-1.5 px-4 shadow-sm whitespace-nowrap"
-                        >
-                          💰 Fijar Precio
+                        <Button size="sm" variant="emerald">
+                          Fijar Precio
                         </Button>
                       </Link>
                     )}
-
                     <Link to={`/orders/${ord.id}`}>
-                      <Button variant="outline" size="sm" className="!rounded-full text-xs font-semibold py-1.5 px-3.5">
-                        Ver Acuerdo →
+                      <Button variant="outline" size="sm">
+                        Ver Orden →
                       </Button>
                     </Link>
                   </div>
@@ -318,19 +419,18 @@ export default function FreelancerDashboard() {
             })}
           </div>
         ) : (
-          <div className="p-8 text-center rounded-2xl bg-slate-50/70 border border-slate-200/80 space-y-2">
+          <div className="p-8 text-center rounded-2xl bg-slate-50 border border-slate-200/80 space-y-2">
             <span className="text-2xl block">📋</span>
-            <h4 className="font-bold text-sm text-slate-800">
-              No tienes órdenes activas en este momento
+            <h4 className="font-bold text-sm text-slate-900">
+              No tienes órdenes activas por ahora
             </h4>
             <p className="text-xs text-slate-500 max-w-md mx-auto">
-              Cuando un cliente solicite uno de tus servicios en el marketplace, el pedido aparecerá aquí con los requerimientos detallados y podrás pulsar <strong>"Fijar Precio"</strong>.
+              Cuando un cliente contrate tu servicio o acepte tu propuesta, aparecerá aquí lista para iniciar.
             </p>
           </div>
         )}
       </Card>
 
-      {/* Historial de Desembolsos (Escrow Payouts) */}
       <PayoutHistory payouts={payouts} loading={loadingPayouts} />
     </DashboardLayout>
   );

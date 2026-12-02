@@ -37,6 +37,18 @@ export async function signInWithPassword(
   });
 }
 
+export async function signInWithGoogle(
+  supabase: SupabaseClient<Database>,
+  redirectTo?: string
+) {
+  return supabase.auth.signInWithOAuth({
+    provider: "google",
+    options: {
+      redirectTo: redirectTo || (typeof window !== "undefined" ? `${window.location.origin}/` : undefined),
+    },
+  });
+}
+
 export async function signOutUser(supabase: SupabaseClient<Database>) {
   return supabase.auth.signOut();
 }

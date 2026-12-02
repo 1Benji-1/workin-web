@@ -33,11 +33,14 @@ export interface EscrowReleaseResult {
 export async function processSimulatedEscrowPayment(
   supabase: SupabaseClient<Database>,
   orderId: string,
-  paymentMethod = "tarjeta_simulada"
+  paymentMethod = "qr_bolivia",
+  milestoneId?: string | null
 ) {
-  const { data, error } = await supabase.rpc("process_simulated_escrow_payment", {
+  // eslint-disable-next-line @typescript-eslint/no-explicit-any
+  const { data, error } = await (supabase as any).rpc("process_simulated_escrow_payment", {
     p_order_id: orderId,
     p_payment_method: paymentMethod,
+    p_milestone_id: milestoneId || null,
   });
 
   return {
@@ -47,19 +50,21 @@ export async function processSimulatedEscrowPayment(
 }
 
 /**
- * Libera los fondos retenidos en Escrow hacia el freelancer tras la aprobación del cliente.
- *
- * NOTA DE ARQUITECTURA: Al conectar Stripe Connect, se invocará `stripe.transfers.create`
- * para enviar el neto a la cuenta del freelancer.
+ * Libera los fondos retenidos en Escrow hacia la Billetera Disponible del freelancer.
  */
 export async function releaseEscrowPayment(
   supabase: SupabaseClient<Database>,
   orderId: string,
-  comment?: string
+  comment?: string,
+  milestoneId?: string | null,
+  isAutoApprove = false
 ) {
-  const { data, error } = await supabase.rpc("release_escrow_payment", {
+  // eslint-disable-next-line @typescript-eslint/no-explicit-any
+  const { data, error } = await (supabase as any).rpc("release_escrow_payment", {
     p_order_id: orderId,
-    p_comment: comment || undefined,
+    p_comment: comment || null,
+    p_milestone_id: milestoneId || null,
+    p_is_auto_approve: isAutoApprove,
   });
 
   return {

@@ -11,9 +11,9 @@ interface PayoutHistoryProps {
 export const PayoutHistory: React.FC<PayoutHistoryProps> = ({ payouts, loading }) => {
   if (loading) {
     return (
-      <Card title="Historial de Desembolsos (Payouts)">
+      <Card title="Historial de Cobros">
         <div className="py-8 text-center text-xs text-slate-400">
-          Cargando historial de pagos...
+          Cargando historial de cobros...
         </div>
       </Card>
     );
@@ -22,16 +22,16 @@ export const PayoutHistory: React.FC<PayoutHistoryProps> = ({ payouts, loading }
   if (payouts.length === 0) {
     return (
       <Card
-        title="Historial de Desembolsos (Payouts)"
-        description="Registro de transferencias y pagos liberados tras la aprobación de tus entregas"
+        title="Historial de Cobros"
+        description="Registro de pagos acreditados tras la aprobación de tus entregas"
       >
         <div className="py-10 text-center space-y-2.5 bg-slate-50/60 rounded-2xl border border-slate-200/70 p-6">
           <span className="text-3xl block">💵</span>
           <p className="text-xs text-slate-700 font-bold">
-            Aún no tienes desembolsos registrados
+            Aún no tienes cobros registrados
           </p>
           <p className="text-[11px] text-slate-400 max-w-sm mx-auto leading-relaxed">
-            Cuando entregues un trabajo y el cliente apruebe la orden, los fondos retenidos en Escrow se liberarán automáticamente a tu cuenta.
+            Cuando entregues un trabajo y el cliente apruebe el pedido, tu ganancia neta se acreditará automáticamente en tu Billetera WorkIn.
           </p>
         </div>
       </Card>
@@ -40,8 +40,8 @@ export const PayoutHistory: React.FC<PayoutHistoryProps> = ({ payouts, loading }
 
   return (
     <Card
-      title="Historial de Desembolsos (Payouts)"
-      description="Registro de fondos netos transferidos desde el sistema Escrow"
+      title="Historial de Cobros"
+      description="Registro de pagos netos acreditados en tu cuenta"
     >
       <div className="overflow-x-auto rounded-2xl border border-slate-200/80">
         <table className="w-full text-left text-xs text-slate-600">
@@ -76,7 +76,7 @@ export const PayoutHistory: React.FC<PayoutHistoryProps> = ({ payouts, loading }
                   </td>
                   <td className="py-3.5 px-4 whitespace-nowrap">
                     <span className="inline-flex items-center gap-1.5 font-medium text-slate-700">
-                      {p.payoutProvider === "simulado" ? "🧪 Simulado" : "💳 Stripe"}
+                      💵 Pago protegido (USDT)
                     </span>
                   </td>
                   <td className="py-3.5 px-4 font-mono text-[11px] text-slate-500 whitespace-nowrap">
